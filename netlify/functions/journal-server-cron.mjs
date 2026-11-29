@@ -11,7 +11,7 @@ import { hasKey, listAccounts, closedPositions } from './_mfp.mjs';
 
 export const config = { schedule: '40 4 * * *' };   // 04:40 UTC = 22:40 / 23:40 Chicago, tras el cierre de NY
 
-const DAYS = 4;
+const DAYS = 5;
 const nyDay = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(ms));   // dia de MFP, como Mi Mesa
 
 export function digestFromPositions(list, { cooldownMin = 15, maxTrades = 5 } = {}) {
@@ -59,7 +59,10 @@ export async function runJournalServer(nowMs = Date.now()) {
   for (const a of accounts) {
     try { all.push(...(await closedPositions(a.id, { since, maxPages: 3 }))); } catch (e) { errs.push(a.account_number + ': ' + e.message); }
   }
-  const byDay = digestFromPositions(all, { cooldownMin: +cfg.cooldownMin || 15, maxTrades: 5 });
+  // el primer dia de la ventana sale cortado (empieza a mitad de dia): no se escribe, para no pisar con menos
+  // trades un dia que una corrida anterior ya tenia completo
+  const firstDay = nyDay(since);
+  const byDay = digestFromPositions(all, { cooldownMin: +cfg.cooldownMin || 15, maxTrades: 5 }).filter((d) => d.date > firstDay);
   if (!byDay.length) {
     const note = 'sin trades en ' + DAYS + ' dias';
     let touch;
