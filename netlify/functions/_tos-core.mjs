@@ -67,7 +67,7 @@ async function appendEvent(store, rec){
   let log = [];
   try { log = (await store.get(key, { type: 'json' })) || []; } catch { log = []; }
   // dedup: misma fuente + simbolo + tiempo + evento (alerta reintentada)
-  if(rec.t && log.some(e => e.t === rec.t && e.src === rec.src && e.sym === rec.sym && e.event === rec.event)) return false;
+  if(rec.t && log.some(e => e.t === rec.t && e.src === rec.src && e.sym === rec.sym && e.event === rec.event && e.kind === rec.kind)) return false;
   log.push(rec);
   if(log.length > EVENTS_MAX) log = log.slice(-EVENTS_MAX);
   await store.setJSON(key, log);
@@ -83,6 +83,19 @@ export async function tosIngestBody(body){
   let nState = 0, nEvent = 0;
   const now = new Date().toISOString();
   for(const ln of lines){
+    // TDL_CX (Cortex, memoria del dia): el mensaje es estado (fase, regimen, lectura, historia) y
+    // ademas trae la lista de eventos nuevos del diario; cada uno va al log como event JOURNAL.
+    if(ln.src === 'tdl_cx'){
+      await store.setJSON(`state:tdl_cx:${ln.sym}`, { src: ln.src, sym: ln.sym, ev: 'STATE', fmt: ln.fmt, raw: ln.obj, receivedAt: now });
+      nState++;
+      const t = Number(ln.obj.time) || Date.now();
+      for(const txt of (Array.isArray(ln.obj.events) ? ln.obj.events : [])){
+        const ok = await appendEvent(store, { t, src: 'tdl_cx', sym: ln.sym, tf: ln.obj.tf || null,
+          event: 'JOURNAL', kind: String(txt).slice(0, 120), data: null, receivedAt: now });
+        if(ok) nEvent++;
+      }
+      continue;
+    }
     const isState = STATE_SRCS.has(ln.src) || (ln.src === 'tdl_kl' && ln.ev === 'STATE');
     if(isState){
       // ultimo estado por fuente+simbolo (Tier A + heartbeat)

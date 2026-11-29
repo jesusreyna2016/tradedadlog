@@ -112,6 +112,10 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .struct .slast{font-family:var(--body);font-size:.82rem;color:var(--muted);line-height:1.5}
 .struct .slast b{color:var(--fg2);font-weight:600}
 .struct .up{color:var(--go)}.struct .dn{color:var(--avoid)}.struct .mid{color:var(--wait)}
+.cortex .story{list-style:none;margin:0 0 10px;padding:0;font-family:var(--body);font-size:.84rem;line-height:1.55;color:var(--fg2)}
+.cortex .story li::before{content:"· ";color:var(--faint)}
+.cortex .jlog{font-family:var(--mono);font-size:.6rem;line-height:1.7;color:var(--muted);margin-bottom:9px}
+.cortex .cnote{font-family:var(--body);font-size:.74rem;color:var(--faint);line-height:1.45}
 .stakes{margin:38px 0 0}
 .stakes .risklead{display:flex;align-items:center;gap:13px;margin-bottom:4px;flex-wrap:wrap}
 .stakes .rlevel{font-family:var(--mono);font-size:.6rem;letter-spacing:.14em;text-transform:uppercase;border-radius:7px;padding:5px 11px;border:1px solid;white-space:nowrap}
@@ -234,6 +238,7 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
   <p class="voice" id="voice"><span class="skel">leyendo el cerebro…</span></p>
   <div class="aside" id="aside"></div>
   <div class="struct" id="structRead"></div>
+  <div class="struct cortex" id="cortexRead"></div>
 
   <div class="terrain-wrap">
     <div class="terrain-head"><h2 id="terrainTitle">El terreno</h2><span class="where" id="where"></span></div>
@@ -509,6 +514,40 @@ function renderEstructura(sym){
     (chips.length?`<div class="schips">${chips.join("")}</div>`:"")+
     (last?`<div class="slast">${last}</div>`:"");
 }
+// La memoria del día: lee market.json.symbols[SYM].cortex (TDL Cortex, src TDL_CX): fase del día,
+// régimen, historia por sesión, últimos eventos del diario y tipos de los últimos días. Contexto, no señal.
+function renderCortex(sym){
+  const el=document.getElementById("cortexRead");if(!el)return;
+  const es=LANG==="es";
+  const m=S.market&&S.market.symbols&&S.market.symbols[sym];
+  const cx=m&&m.cortex;
+  if(!cx||!cx.phase){el.innerHTML="";return;}
+  const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  const PH={ACCUMULATION:es?"está armando un rango, sin dirección todavía":"is building a range, no direction yet",
+    MANIPULATION:es?"acaba de barrer un nivel clave (posible trampa)":"has just swept a key level (possible trap)",
+    EXPANSION:es?"se mueve con fuerza en una dirección":"is moving strongly in one direction",
+    DISTRIBUTION:es?"ya gastó casi todo su rango normal y se frena":"has used most of its normal range and is stalling"};
+  const RG={TREND_UP:[es?"tendencia al alza":"uptrend","up"],TREND_DOWN:[es?"tendencia a la baja":"downtrend","dn"],
+    CHOP:[es?"sin rumbo":"choppy","mid"],MIXED:[es?"mixto":"mixed","mid"]};
+  const d=cx.phaseDir===1?' <span class="up">▲</span>':cx.phaseDir===-1?' <span class="dn">▼</span>':"";
+  const rg=RG[cx.regime]||[String(cx.regime||"").toLowerCase(),"mid"];
+  const ageH=cx.asOf?(Date.now()-Date.parse(cx.asOf))/36e5:null;
+  const age=ageH==null?"":ageH<1?(es?"hace "+Math.max(1,Math.round(ageH*60))+" min":Math.max(1,Math.round(ageH*60))+" min ago"):(es?"hace "+Math.round(ageH)+" h":Math.round(ageH)+" h ago");
+  const chips=[];
+  chips.push(`<span class="chip">${es?"régimen":"regime"} <b class="${rg[1]}">${esc(rg[0])}</b></span>`);
+  if(cx.adrPct!=null)chips.push(`<span class="chip" title="${es?"cuánto del rango diario normal lleva hoy":"how much of the normal daily range is used"}">ADR <b>${Math.round(cx.adrPct)}%</b></span>`);
+  if(cx.htf)chips.push(`<span class="chip" title="${es?"D / W: vela anterior cerró fuera del rango previo (▲ / ▼) o dentro (◆). 1H: última ruptura de swing":"D / W: previous candle closed outside the prior range (▲ / ▼) or inside (◆). 1H: last swing break"}">${esc(cx.htf)}</span>`);
+  if(cx.days&&cx.days.length)chips.push(`<span class="chip" title="${es?"últimos días: ▲T / ▼T tendencia, ↺ giro, ◆ rango":"last days: ▲T / ▼T trend, ↺ reversal, ◆ range"}">${es?"días":"days"} <b>${esc(cx.days.join(" "))}</b></span>`);
+  if(cx.read)chips.push(`<span class="chip" title="${es?"hacia dónde apunta el contexto; no ganó al azar":"where the context points; it did not beat random"}">${es?"lectura":"read"} <b>${esc(cx.read)}</b></span>`);
+  const story=(cx.story||[]).filter(Boolean);
+  const jl=(cx.journal||[]).slice(0,6);
+  el.innerHTML=`<span class="k">${es?"la memoria del día · cortex":"the day's memory · cortex"}${cx.tf?" · "+esc(cx.tf)+"m":""}${age?" · "+age:""}</span>`+
+    `<div class="sverdict">${es?"El mercado ":"The market "}${PH[cx.phase]||esc(cx.phase)}${d}.</div>`+
+    `<div class="schips">${chips.join("")}</div>`+
+    (story.length?`<ul class="story">${story.map(s=>`<li>${esc(s)}</li>`).join("")}</ul>`:"")+
+    (jl.length?`<div class="jlog">${jl.map(esc).join("<br>")}</div>`:"")+
+    `<div class="cnote">${es?"Contexto, no señal: la lectura de Cortex se midió contra una dirección al azar y no la superó.":"Context, not a signal: Cortex's read was measured against a random direction and did not beat it."}</div>`;
+}
 // ¿Qué está en juego hoy?: brief macro del día compuesto por el cerebro (plan.json), en llano.
 // newsRisk (nivel + nota) · calendarContext · macroContext.drivers (titulares reales + a qué afectan)
 // · crossAsset (VIX/DXY/bonos) · dayThesis[símbolo] · personal (nota de conducta del día).
@@ -565,7 +604,7 @@ function renderStakes(){
 }
 function renderFocus(){
   const p=S.plan;const d=inst(FOCUS);
-  renderPulso(FOCUS);renderGate(FOCUS);renderEstructura(FOCUS);renderStakes();
+  renderPulso(FOCUS);renderGate(FOCUS);renderEstructura(FOCUS);renderCortex(FOCUS);renderStakes();
   const eb=document.getElementById("eyebrow"),dec=document.getElementById("decision"),vo=document.getElementById("voice"),
     dr=document.getElementById("decrip"),as=document.getElementById("aside");
   const hl=document.getElementById("healthline");

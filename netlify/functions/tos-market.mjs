@@ -91,6 +91,10 @@ export async function runMarket() {
 
     const lvlEv = latest(evThis, (e) => e.src === 'tdl_kl' && LEVEL_EVENTS.has(e.event));
     const po3Ev = latest(evThis, (e) => e.src === 'tdl_po3');
+    // Cortex (TDL_CX): memoria del dia. Contexto, no senal (sin ventaja medida frente al azar).
+    const cx = get('tdl_cx', sym);
+    const cxRec = feeds[`tdl_cx:${sym}`];
+    const cxLog = evThis.filter((e) => e.src === 'tdl_cx').slice(-8).reverse().map((e) => e.kind);
 
     symbols[sym] = {
       verdict: cmd?.verdict || null,
@@ -114,7 +118,22 @@ export async function runMarket() {
           dist: n(lvlEv.data?.dist),
           touches: n(lvlEv.data?.touches)
         } : null
-      }
+      },
+      cortex: cx ? {
+        asOf: cxRec?.receivedAt || null,
+        tf: cx.tf || null,
+        phase: cx.phase || null,
+        phaseDir: n(cx.phaseDir),
+        regime: cx.regime || null,
+        score: n(cx.score),
+        read: cx.read || null,
+        price: n(cx.price),
+        adrPct: n(cx.adrPct),
+        htf: cx.htf || null,
+        days: Array.isArray(cx.days) ? cx.days : [],
+        story: cx.story ? String(cx.story).split(' | ') : [],
+        journal: cxLog.length ? cxLog : (Array.isArray(cx.events) ? [...cx.events].reverse() : [])
+      } : null
     };
   }
 
