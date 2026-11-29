@@ -514,7 +514,16 @@ function renderEstructura(sym){
 // · crossAsset (VIX/DXY/bonos) · dayThesis[símbolo] · personal (nota de conducta del día).
 function renderStakes(){
   const el=document.getElementById("stakes");if(!el)return;
-  const body=document.getElementById("stakesBody");const p=S.plan;const es=LANG==="es";
+  const body=document.getElementById("stakesBody");let p=S.plan;const es=LANG==="es";
+  // ETH: el brief sale del plan cripto (se rehace cada dia, finde incluido), no del plan de futuros,
+  // que el finde se queda en el del viernes (calendario, titulares y "para ti hoy" viejos)
+  if(FOCUS==="ETH"){const c=S.crypto;if(!c||c.__err){el.hidden=true;return;}
+    const cc=c.cryptoContext||{},rw=c.riskWindow,e=(c.instruments||{}).ETHUSDT||(c.instruments||{}).ETH||{};
+    const hm=t=>{try{return new Date(t).toLocaleTimeString(es?"es-MX":"en-US",{hour:"2-digit",minute:"2-digit",timeZone:"America/Chicago"});}catch(x){return"";}};
+    const rwNote=rw&&rw.why?{es:`${hm(rw.from)}-${hm(rw.to)} CT: ${rw.why.es||""}`,en:`${hm(rw.from)}-${hm(rw.to)} CT: ${rw.why.en||rw.why.es||""}`}:null;
+    p={newsRisk:{level:cc.risk,note:cc.note},calendarContext:rwNote?{note:rwNote}:{},
+       macroContext:{drivers:cc.drivers||[],crossAsset:cc.deriv?{note:cc.deriv}:null},
+       dayThesis:{ETH:e.context&&typeof e.context==="object"&&(e.context.es||e.context.en)?e.context:null},personal:c.personal||{}};}
   if(!p||p.__err){el.hidden=true;return;}
   const noteTxt=o=>{if(!o)return"";const n=o.note||o.notes;return (n&&(n[LANG]||n.es||n.en))||"";};
   const nr=p.newsRisk||{},mc=p.macroContext||{},cc=p.calendarContext||{};
@@ -550,7 +559,9 @@ function renderStakes(){
   if(pnote||cap)h+=`<div class="personal"><span class="sk" style="color:var(--ember-soft)">${es?"para ti hoy":"for you today"}</span>`+
     (pnote?`<div class="sline">${pnote}</div>`:"")+(cap?`<div class="sline" style="margin-top:7px;color:var(--muted)">${cap}</div>`:"")+`</div>`;
   body.innerHTML=h;
-  const meta=document.getElementById("stakesMeta");if(meta)meta.textContent=es?"antes de operar":"before you trade";
+  // plan de futuros de otro dia (finde, feriado): avisar en vez de pasarlo por el de hoy
+  let stale="";if(FOCUS!=="ETH"&&p.date){const today=new Date().toLocaleDateString("en-CA",{timeZone:"America/Chicago"});if(String(p.date)<today)stale=(es?" · plan del ":" · plan from ")+p.date;}
+  const meta=document.getElementById("stakesMeta");if(meta)meta.textContent=(es?"antes de operar":"before you trade")+stale;
 }
 function renderFocus(){
   const p=S.plan;const d=inst(FOCUS);
@@ -624,7 +635,10 @@ function drawTerrain(d,symOver){
   if(!d){svg.innerHTML="";where.className="where";where.textContent="";cap.textContent="";return;}
   const sym=symOver||FOCUS;
   // anchors
-  const kl=(d.keyLevels||[]).filter(k=>k&&k.price&&!/ema|vwap/i.test(tr(k.name)||"")).map(k=>({name:plainJargon(tr(k.name),LANG==="es"),price:k.price}));
+  // el plan cripto trae levels como objeto {pdh:..., vah:...}, no keyLevels: sin esto ETH salia con "0 de 0 niveles"
+  const LV={pdh:"PDH",pdl:"PDL",vah:"VAH",poc:"POC",val:"VAL",dayOpen:"DO",pwh:"PWH",pwl:"PWL"};
+  const klSrc=(d.keyLevels&&d.keyLevels.length)?d.keyLevels:(d.levels&&typeof d.levels==="object"?Object.keys(LV).filter(k=>+d.levels[k]>0).map(k=>({name:LV[k],price:+d.levels[k]})):[]);
+  const kl=klSrc.filter(k=>k&&k.price&&!/ema|vwap/i.test(tr(k.name)||"")).map(k=>({name:plainJargon(tr(k.name),LANG==="es"),price:k.price}));
   const seenZ=new Set();
   const zones=(d.zones||[]).filter(z=>z.range&&z.range.length===2).map(z=>({lo:Math.min(...z.range),hi:Math.max(...z.range),dir:z.dir,type:z.type}))
     .filter(z=>{const k=Math.round(z.lo)+"-"+Math.round(z.hi)+(z.type||"");if(seenZ.has(k))return false;seenZ.add(k);return true;});
