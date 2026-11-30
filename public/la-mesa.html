@@ -239,6 +239,7 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
   <div class="aside" id="aside"></div>
   <div class="struct" id="structRead"></div>
   <div class="struct cortex" id="cortexRead"></div>
+  <div class="struct cortex" id="zonesRead"></div>
 
   <div class="terrain-wrap">
     <div class="terrain-head"><h2 id="terrainTitle">El terreno</h2><span class="where" id="where"></span></div>
@@ -577,6 +578,69 @@ function renderCortex(sym){
     (jl.length?`<div class="jlog">${jl.map(esc).join("<br>")}</div>`:"")+
     `<div class="cnote">${es?"Contexto, no señal: la lectura de Cortex se midió contra una dirección al azar y no la superó.":"Context, not a signal: Cortex's read was measured against a random direction and did not beat it."}</div>`;
 }
+// Las zonas ahora: lee market.json.symbols[SYM].zones (TDL Zones, src TDL_ZN, kind STATE): plan del día con
+// entrada / stop / objetivo, valor frente al rango de valor de ayer, zona principal y pierna. Contexto, no señal.
+function znPlain(s,es){
+  return String(s||"")
+    .replace(/\bDEM\b/g,es?"zona de compradores":"buyers' zone")
+    .replace(/\bSUP\b/g,es?"zona de vendedores":"sellers' zone")
+    .replace(/\bEQH\b/g,es?"máximos iguales":"equal highs")
+    .replace(/\bEQL\b/g,es?"mínimos iguales":"equal lows")
+    .replace(/\bGZ\b/g,es?"zona dorada":"golden zone")
+    .replace(/\bPVAH\b/g,es?"techo del valor de ayer (PVAH)":"top of yesterday's value (PVAH)")
+    .replace(/\bPVAL\b/g,es?"suelo del valor de ayer (PVAL)":"bottom of yesterday's value (PVAL)")
+    .replace(/\bPPOC\b/g,es?"precio más negociado ayer (PPOC)":"yesterday's most traded price (PPOC)")
+    .replace(/^Máx /,es?"máximo ":"high ").replace(/^Mín /,es?"mínimo ":"low ");
+}
+function renderZones(sym){
+  const el=document.getElementById("zonesRead");if(!el)return;
+  const es=LANG==="es";
+  const m=S.market&&S.market.symbols&&S.market.symbols[sym];
+  const z=m&&m.zones;
+  if(!z||!z.plan){el.innerHTML="";return;}
+  const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  const px=v=>v==null?"·":Number(v).toLocaleString(es?"es-MX":"en-US",{maximumFractionDigits:2});
+  const ageH=z.asOf?(Date.now()-Date.parse(z.asOf))/36e5:null;
+  const age=ageH==null?"":ageH<1?(es?"hace "+Math.max(1,Math.round(ageH*60))+" min":Math.max(1,Math.round(ageH*60))+" min ago"):(es?"hace "+Math.round(ageH)+" h":Math.round(ageH)+" h ago");
+  // valor: dónde abrió hoy frente al rango de valor de ayer y qué hace ahora
+  const VA={"Abrió sobre VA":es?"Hoy abrió por encima del rango de valor de ayer":"Today opened above yesterday's value range",
+    "Abrió bajo VA":es?"Hoy abrió por debajo del rango de valor de ayer":"Today opened below yesterday's value range",
+    "Abrió dentro":es?"Hoy abrió dentro del rango de valor de ayer":"Today opened inside yesterday's value range"};
+  const VB={"acepta sobre PVAH":es?"y se está quedando por encima: busca precios más altos":"and is holding above it: looking for higher prices",
+    "acepta bajo PVAL":es?"y se está quedando por debajo: busca precios más bajos":"and is holding below it: looking for lower prices",
+    "volvió dentro → PVAL":es?"pero volvió dentro: a menudo lo recorre hasta su parte baja":"but came back inside: it often travels to the bottom of it",
+    "volvió dentro → PVAH":es?"pero volvió dentro: a menudo lo recorre hasta su parte alta":"but came back inside: it often travels to the top of it",
+    "rotación PVAL ↔ PVAH":es?"y se mueve dentro: tiende a ir y venir entre su borde bajo y el alto":"and moves inside it: it tends to swing between its low and high edge",
+    "fuera, sin aceptar":es?"y todavía no confirma si se queda fuera":"and has not yet confirmed it will stay outside"};
+  let vaS="";
+  if(z.value&&z.value!=="·"){const p=z.value.split(" · ");vaS=(VA[p[0]]||esc(p[0]))+(p[1]?" "+(VB[p[1]]||esc(p[1])):"")+".";}
+  // plan
+  let plan;
+  if(z.plan==="MIXED")plan=es?"Los marcos grandes no coinciden: día de rango probable. Solo extremos y con confirmación.":"The bigger timeframes disagree: likely a range day. Only the extremes, and with confirmation.";
+  else{
+    const buy=z.plan==="LONG";
+    const src=String(z.planTxt||"").replace(/^[⌛\s]*[▲▼]\s*(Compras|Ventas)\s*(en\s*)?/,"").replace(/\s*[\d.,]+\s*✦?$/,"").replace(/^·\s*/,"");
+    if(z.entry==null)plan=buy?(es?"Sesgo comprador, pero no hay zona a favor cerca.":"Buying bias, but no supporting zone nearby."):(es?"Sesgo vendedor, pero no hay zona a favor cerca.":"Selling bias, but no supporting zone nearby.");
+    else plan=(buy?(es?"Buscar compras si el precio llega a ":"Look for buys if price reaches "):(es?"Buscar ventas si el precio llega a ":"Look for sells if price reaches "))+
+      esc(znPlain(src,es))+" ("+px(z.entry)+")"+(es?", stop en ":", stop at ")+px(z.stop)+
+      (z.target!=null?(es?" y objetivo en ":" and target at ")+esc(znPlain(z.targetName,es))+(es?" a ":" at ")+px(z.target)+(z.rr!=null?" · "+z.rr.toFixed(1)+"R":""):"")+".";
+  }
+  const chips=[];
+  if(z.leg&&z.leg.pos!=null){const p=Math.round(z.leg.pos*100);const w=p>55?(es?"zona cara (premium)":"expensive half (premium)"):p<45?(es?"zona barata (descuento)":"cheap half (discount)"):(es?"en el medio":"in the middle");
+    chips.push(`<span class="chip" title="${es?"dónde está el precio dentro del último gran movimiento: 0 = su mínimo, 100 = su máximo":"where price sits inside the last big swing: 0 = its low, 100 = its high"}">${es?"pierna":"swing"} ${esc(z.leg.tf||"")} <b>${p}%</b> · ${w}</span>`);}
+  if(z.main&&z.main.name)chips.push(`<span class="chip" title="${es?"la zona con más coincidencias (FVG, zona dorada, valor de ayer...)":"the zone with the most overlaps (FVG, golden zone, yesterday's value...)"}">★ <b>${esc(znPlain(z.main.name,es))}</b> ${px(z.main.bot)} · ${px(z.main.top)}</span>`);
+  if(z.pvah!=null)chips.push(`<span class="chip" title="${es?"rango de valor de ayer: donde se negoció el 70 % del volumen":"yesterday's value range: where 70% of the volume traded"}">${es?"valor de ayer":"yesterday's value"} <b>${px(z.pval)} · ${px(z.pvah)}</b></span>`);
+  if(z.adrPct!=null)chips.push(`<span class="chip" title="${es?"cuánto del rango diario normal lleva hoy":"how much of the normal daily range is used"}">ADR <b class="${z.adrDone?"dn":""}">${Math.round(z.adrPct)}%</b></span>`);
+  const loc=String(z.loc||"");
+  const locS=/Tierra de nadie/.test(loc)?(es?"Ahora mismo el precio está en tierra de nadie: lejos de toda zona.":"Right now price is in no man's land: away from every zone."):
+    loc.replace(/^◉\s*/,"")?(es?"Ahora mismo el precio está dentro de ":"Right now price is inside ")+esc(znPlain(loc.replace(/^◉\s*/,""),es))+".":"";
+  el.innerHTML=`<span class="k">${es?"las zonas ahora · tdl zn":"the zones now · tdl zn"}${z.tf?" · "+esc(z.tf)+"m":""}${age?" · "+age:""}</span>`+
+    `<div class="sverdict">${plan}</div>`+
+    (z.adrDone?`<div class="sverdict dn">${es?"⌛ El día ya gastó su rango normal: no perseguir.":"⌛ The day has used its normal range: don't chase."}</div>`:"")+
+    (vaS||locS?`<ul class="story">${vaS?`<li>${vaS}</li>`:""}${locS?`<li>${locS}</li>`:""}</ul>`:"")+
+    `<div class="schips">${chips.join("")}</div>`+
+    `<div class="cnote">${es?"Contexto, no señal: dice dónde mirar. Las zonas aún no se han medido contra el azar.":"Context, not a signal: it says where to look. The zones have not been measured against random yet."}</div>`;
+}
 // ¿Qué está en juego hoy?: brief macro del día compuesto por el cerebro (plan.json), en llano.
 // newsRisk (nivel + nota) · calendarContext · macroContext.drivers (titulares reales + a qué afectan)
 // · crossAsset (VIX/DXY/bonos) · dayThesis[símbolo] · personal (nota de conducta del día).
@@ -633,7 +697,7 @@ function renderStakes(){
 }
 function renderFocus(){
   const p=S.plan;const d=inst(FOCUS);
-  renderPulso(FOCUS);renderGate(FOCUS);renderEstructura(FOCUS);renderCortex(FOCUS);renderStakes();
+  renderPulso(FOCUS);renderGate(FOCUS);renderEstructura(FOCUS);renderCortex(FOCUS);renderZones(FOCUS);renderStakes();
   const eb=document.getElementById("eyebrow"),dec=document.getElementById("decision"),vo=document.getElementById("voice"),
     dr=document.getElementById("decrip"),as=document.getElementById("aside");
   const hl=document.getElementById("healthline");

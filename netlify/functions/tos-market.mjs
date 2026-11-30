@@ -95,6 +95,9 @@ export async function runMarket() {
     const cx = get('tdl_cx', sym);
     const cxRec = feeds[`tdl_cx:${sym}`];
     const cxLog = evThis.filter((e) => e.src === 'tdl_cx').slice(-8).reverse().map((e) => e.kind);
+    // Zones (TDL_ZN STATE): plan del dia, valor frente al value area de ayer, zona principal. Contexto, no senal.
+    const zn = get('tdl_zn', sym);
+    const znRec = feeds[`tdl_zn:${sym}`];
 
     symbols[sym] = {
       verdict: cmd?.verdict || null,
@@ -133,6 +136,28 @@ export async function runMarket() {
         days: Array.isArray(cx.days) ? cx.days : [],
         story: cx.story ? String(cx.story).split(' | ') : [],
         journal: cxLog.length ? cxLog : (Array.isArray(cx.events) ? [...cx.events].reverse() : [])
+      } : null,
+      zones: zn ? {
+        asOf: znRec?.receivedAt || null,
+        tf: zn.tf || null,
+        plan: zn.plan || null,
+        planTxt: zn.planTxt || null,
+        entry: n(zn.entry),
+        stop: n(zn.stop),
+        target: n(zn.target),
+        targetName: zn.targetName || null,
+        rr: n(zn.rr),
+        leg: zn.leg ? { tf: zn.leg.tf || null, hi: n(zn.leg.hi), lo: n(zn.leg.lo), pos: n(zn.leg.pos) } : null,
+        value: zn.value || null,
+        pvah: n(zn.pvah),
+        ppoc: n(zn.ppoc),
+        pval: n(zn.pval),
+        adrPct: n(zn.adrPct),
+        adrDone: zn.adrDone === true,
+        main: zn.main ? { name: zn.main.name || null, top: n(zn.main.top), bot: n(zn.main.bot) } : null,
+        loc: zn.loc || null,
+        close: n(zn.close),
+        t: n(zn.time)
       } : null
     };
   }

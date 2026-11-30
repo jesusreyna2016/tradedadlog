@@ -96,7 +96,10 @@ export async function tosIngestBody(body){
       }
       continue;
     }
-    const isState = STATE_SRCS.has(ln.src) || (ln.src === 'tdl_kl' && ln.ev === 'STATE');
+    // TDL_KL heartbeat (event STATE) y TDL_ZN (kind STATE: plan, valor, zona principal) son estado;
+    // los demas mensajes de esas fuentes (BOS_UP, TOUCH_DEM...) siguen yendo al log de eventos
+    const isState = STATE_SRCS.has(ln.src) || (ln.src === 'tdl_kl' && ln.ev === 'STATE') ||
+      (ln.src === 'tdl_zn' && ln.obj.kind === 'STATE');
     if(isState){
       // ultimo estado por fuente+simbolo (Tier A + heartbeat)
       await store.setJSON(`state:${ln.src}:${ln.sym}`, {
