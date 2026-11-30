@@ -61,6 +61,7 @@ pre,.scroll{overflow-x:auto}
   <div class="tabs" role="group" aria-label="Vista">
     <button id="t-reg" aria-pressed="true">Registro</button>
     <button id="t-exp" aria-pressed="false">Exploración</button>
+    <button id="t-lab" aria-pressed="false">Lab</button>
     <button id="t-sh" aria-pressed="false">Sombra</button>
     <button id="t-me" aria-pressed="false">Tus trades</button>
     <button id="t-chg" aria-pressed="false">Cambios 7 días</button>
@@ -76,6 +77,12 @@ pre,.scroll{overflow-x:auto}
     <h2>Exploración de hoy</h2>
     <p class="mute small">Las mejores de la búsqueda por ventaja sobre el control, pasen o no el filtro. Es in-sample: hipótesis, no resultados.</p>
     <div class="scroll"><table class="stack" id="exp"></table></div>
+  </div>
+
+  <div class="panel" id="v-lab" hidden>
+    <h2>Mejores del Lab, en prueba</h2>
+    <p class="mute small">Las variantes y combinaciones que el Lab pone arriba se congelan aquí y solo cuentan sus operaciones posteriores, con el mismo juez que las reglas del buscador.</p>
+    <div class="scroll"><table class="stack" id="lab"></table></div>
   </div>
 
   <div class="panel" id="v-sh" hidden>
@@ -118,7 +125,9 @@ function ruleCell(e) {
   const src = e.source === 'agente' ? '<span class="tag">agente</span>' : '';
   const st = `<span class="tag ${e.status === 'edge' ? 'edge' : ''}">${esc(STATUS[e.status] || e.status)}</span>`;
   const why = e.why ? `<div class="why">${esc(e.why)}</div>` : '';
-  return `<span class="rule">${esc(e.regla)}</span>${st}${tier}${src}${why}`;
+  const f = e.forward || {};
+  const m1 = f.need1m ? `<span class="tag" title="${esc(f.ambPct)}% con stop y target en la misma vela">pide 1m</span>` : '';
+  return `<span class="rule">${esc(e.regla)}</span>${st}${tier}${src}${m1}${why}`;
 }
 
 function regTable(d) {
@@ -160,6 +169,16 @@ function chgTable(d) {
       <td class="n">${esc(c.fwd && c.fwd.n)}</td><td class="n">${num(c.fwd && c.fwd.expR)}</td></tr>`).join('') + '</tbody>';
 }
 
+function labTable(d) {
+  const R = d.labRegistry || {}, rows = [...(R.edge || []), ...(R.candidatos || [])];
+  if (!rows.length) { $('lab').innerHTML = `<tr><td class="empty">Sin variantes del Lab registradas todavía.</td></tr>`; return; }
+  const when = w => Object.entries(w || {}).map(([k, v]) => `${k}=${v}`).join(' & ');
+  $('lab').innerHTML = `<thead><tr><th>Variante</th><th class="n">In-sample E[R]</th><th class="n">Forward n</th><th class="n">Días fwd</th><th class="n">E[R] fwd</th><th class="n">Ventaja fwd</th><th class="n">q</th></tr></thead><tbody>` +
+    rows.map(e => { const f = e.forward || {}, s = e.inSample || {};
+      return `<tr><td><span class="rule">${esc(e.fam)} ${esc(e.var)}</span><span class="tag ${e.status === 'edge' ? 'edge' : ''}">${esc(STATUS[e.status] || e.status)}</span>${(f.ambPct || 0) >= 15 ? '<span class="tag">pide 1m</span>' : ''}${when(e.when) ? `<div class="why">si ${esc(when(e.when))}</div>` : ''}</td>
+      <td class="n ${sgn(s.expR)}">${num(s.expR)}</td><td class="n">${esc(f.n ?? 0)}</td><td class="n">${esc(f.days ?? 0)}</td><td class="n ${sgn(f.expR)}">${num(f.expR)}</td><td class="n ${sgn(f.edgeVsCtrl)}">${num(f.edgeVsCtrl)}</td><td class="n">${num(f.q, 3)}</td></tr>`; }).join('') + '</tbody>';
+}
+
 function shTable(d) {
   const sh = d.shadow || {}, open = sh.open || [], sum = Object.values(sh.summary || {}), rec = (sh.recent || []).slice().reverse();
   if (!open.length && !sum.length) { $('sh').innerHTML = `<tr><td class="empty">Sin operaciones en sombra todavía: empiezan cuando una regla llega a edge.</td></tr>`; return; }
@@ -189,7 +208,7 @@ function render(d) {
     ['Pruebas en la última búsqueda', d.testsThisRun == null ? '—' : Number(d.testsThisRun).toLocaleString('es')]
   ].map(([k, v]) => `<div class="kpi"><span class="mute small">${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
   $('syms').innerHTML = Object.entries(d.data || {}).map(([s, n]) => `<span class="sym">${esc(s)} <i>${esc(n)} ${n === 1 ? 'día' : 'días'}</i></span>`).join('');
-  regTable(d); expTable(d); chgTable(d); shTable(d); meCards(d);
+  regTable(d); expTable(d); chgTable(d); shTable(d); meCards(d); labTable(d);
   $('foot').textContent = `Actualizado ${ago(d.asOf)} · última vela ${d.lastBar ? new Date(d.lastBar).toLocaleString('es') : '—'} · última búsqueda ${ago(d.lastMine)}. Se recarga sola cada 5 min.`;
 }
 
@@ -203,7 +222,7 @@ async function load() {
   }
 }
 
-const views = {reg: 'v-reg', exp: 'v-exp', sh: 'v-sh', me: 'v-me', chg: 'v-chg'};
+const views = {reg: 'v-reg', exp: 'v-exp', lab: 'v-lab', sh: 'v-sh', me: 'v-me', chg: 'v-chg'};
 for (const k of Object.keys(views)) {
   $('t-' + k).addEventListener('click', () => {
     for (const j of Object.keys(views)) { $(views[j]).hidden = j !== k; $('t-' + j).setAttribute('aria-pressed', String(j === k)); }
