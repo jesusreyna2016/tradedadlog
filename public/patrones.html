@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buscador de patrones · Trader OS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: oficina de planeación, sobrio, números primero
+   IDEA: el libro de registro de un laboratorio: cada regla es una fila con su prueba hacia adelante
+   PICTURE: la tabla del registro, con una barra de avance hacia la confirmación (días forward / 10)
+   COLOUR and TYPE: piedra, negro, ladrillo de acento, paneles blancos; Schibsted Grotesk
+   LAYOUT: estado arriba, edge y candidatos en tabla, exploración y cambios abajo */
+:root{color-scheme:light dark;--bg:light-dark(#e7e4df,#171513);--panel:light-dark(#fff,#211e1b);--ink:light-dark(#141210,#ece8e2);--mute:light-dark(#6b655d,#a39c92);--line:light-dark(#d2cdc5,#38332e);--brick:#c8371e;--ok:light-dark(#1d7a46,#4cc17f);--bad:light-dark(#a12a15,#ef7a62)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px);max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;margin:0 0 10px;text-wrap:balance;font-weight:700}
+h2{font-size:22px;margin:0 0 4px}
+p{margin:0 0 12px;max-width:70ch}
+.mute{color:var(--mute)}.small{font-size:13px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:18px;margin-top:18px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:18px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px}
+.kpi b{display:block;font-size:30px;line-height:1.1}
+.syms{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.sym{border:1px solid var(--line);border-radius:4px;padding:6px 10px;font-size:14px;background:var(--panel)}
+.sym i{font-style:normal;color:var(--mute)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{font-weight:500;color:var(--mute);text-align:left;border-bottom:2px solid var(--ink);padding:8px 6px;white-space:nowrap}
+td{border-bottom:1px solid var(--line);padding:9px 6px;vertical-align:top}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rule{font-weight:500}
+.tag{display:inline-block;font-size:12px;padding:1px 7px;border-radius:3px;border:1px solid var(--line);color:var(--mute);margin-left:4px}
+.tag.edge{background:var(--brick);border-color:var(--brick);color:#fff}
+.pos{color:var(--ok)}.neg{color:var(--bad)}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;width:110px;margin-top:5px}
+.bar span{display:block;height:100%;background:var(--brick)}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.tabs button{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:4px;cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.tabs button:focus-visible{outline:3px solid var(--brick);outline-offset:2px}
+.empty{padding:22px 6px;color:var(--mute)}
+details{margin-top:18px}summary{cursor:pointer;font-weight:500;min-height:44px;display:flex;align-items:center}
+.why{font-size:13px;color:var(--mute);margin-top:3px}
+pre,.scroll{overflow-x:auto}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<section class="band">
+  <p class="small" style="margin:0 0 14px"><a href="/lab.html" style="color:inherit">← Lab</a> · <a href="/la-mesa.html" style="color:inherit">La Mesa</a></p>
+  <h1 id="title">Buscador de patrones</h1>
+  <p id="lead" class="mute">Cargando el registro…</p>
+  <div class="kpis" id="kpis"></div>
+  <div class="syms" id="syms"></div>
+
+  <div class="tabs" role="group" aria-label="Vista">
+    <button id="t-reg" aria-pressed="true">Registro</button>
+    <button id="t-exp" aria-pressed="false">Exploración</button>
+    <button id="t-chg" aria-pressed="false">Cambios 7 días</button>
+  </div>
+
+  <div class="panel" id="v-reg">
+    <h2>Reglas registradas</h2>
+    <p class="mute small">Congeladas el día que se encontraron. Solo cuenta lo que pasó <b>después</b> del registro (forward). Pasa a edge con ≥ 30 operaciones, ≥ 10 días, límite inferior &gt; 0, ventaja sobre el control y q ≤ 0.10.</p>
+    <div class="scroll"><table class="stack" id="reg"></table></div>
+  </div>
+
+  <div class="panel" id="v-exp" hidden>
+    <h2>Exploración de hoy</h2>
+    <p class="mute small">Las mejores de la búsqueda por ventaja sobre el control, pasen o no el filtro. Es in-sample: hipótesis, no resultados.</p>
+    <div class="scroll"><table class="stack" id="exp"></table></div>
+  </div>
+
+  <div class="panel" id="v-chg" hidden>
+    <h2>Cambios de estado</h2>
+    <div class="scroll"><table class="stack" id="chg"></table></div>
+  </div>
+
+  <details>
+    <summary>Cómo leer esto</summary>
+    <p><b>Entrada</b>: al cierre de la vela de 5m donde la regla se vuelve cierta (con 6 velas de enfriamiento). <b>Stop</b>: 1 ATR5 en la búsqueda; cuando una regla llega a edge se miden 0.5 / 1 / 1.5 ATR, swing y nivel. <b>Salida</b>: 1R, 2R o t12 (cierre a las 12 velas). Costo de 2 ticks.</p>
+    <p><b>Control</b>: entrar en cualquier vela de la misma sesión, símbolo y dirección. <b>Ventaja</b> = E[R] − control: si es ~0, el resultado es del horario, no de la regla. <b>lb</b> = E[R] − 1 error típico.</p>
+    <p><b>Temprano</b>: mientras un grupo tiene de 2 a 7 días, el minero registra pocas reglas con un filtro más suave. Igual tienen que pasar el juez forward.</p>
+  </details>
+  <p class="mute small" id="foot" style="margin-top:18px"></p>
+</section>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = (v, d = 2) => v == null || !isFinite(v) ? '—' : Number(v).toFixed(d);
+const sgn = v => v == null ? '' : v > 0 ? 'pos' : v < 0 ? 'neg' : '';
+const ago = iso => { if (!iso) return '—'; const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 60 ? `hace ${m} min` : `hace ${Math.round(m / 60)} h`; };
+const STATUS = {edge: 'edge', candidato: 'en prueba', muerta: 'muerta', retirada: 'retirada'};
+
+function ruleCell(e) {
+  const tier = e.inSample && e.inSample.tier === 'temprano' ? '<span class="tag">temprano</span>' : '';
+  const src = e.source === 'agente' ? '<span class="tag">agente</span>' : '';
+  const st = `<span class="tag ${e.status === 'edge' ? 'edge' : ''}">${esc(STATUS[e.status] || e.status)}</span>`;
+  const why = e.why ? `<div class="why">${esc(e.why)}</div>` : '';
+  return `<span class="rule">${esc(e.regla)}</span>${st}${tier}${src}${why}`;
+}
+
+function regTable(d) {
+  const rows = [...(d.edge || []), ...(d.candidatos || [])];
+  if (!rows.length) {
+    $('reg').innerHTML = `<tr><td class="empty">Todavía no hay reglas registradas. El minero corre cada vez que entra un día nuevo de data.</td></tr>`;
+    return;
+  }
+  const minDays = (d.rules && d.rules.judge && d.rules.judge.minDays) || 10;
+  $('reg').innerHTML = `<thead><tr><th>Regla</th><th class="n">In-sample E[R]</th><th class="n">Forward n</th><th class="n">Días fwd</th><th class="n">E[R] fwd</th><th class="n">Ventaja fwd</th><th class="n">q</th><th class="n">MAE p75</th></tr></thead><tbody>` +
+    rows.map(e => {
+      const f = e.forward || {}, s = e.inSample || {};
+      const pct = Math.min(100, Math.round(100 * (f.days || 0) / minDays));
+      return `<tr><td>${ruleCell(e)}<div class="bar" title="${pct}% hacia ${minDays} días"><span style="width:${pct}%"></span></div></td>
+        <td class="n ${sgn(s.expR)}">${num(s.expR)}</td>
+        <td class="n">${esc(f.n ?? 0)}</td>
+        <td class="n">${esc(f.days ?? 0)}</td>
+        <td class="n ${sgn(f.expR)}">${num(f.expR)}</td>
+        <td class="n ${sgn(f.edgeVsCtrl)}">${num(f.edgeVsCtrl)}</td>
+        <td class="n">${num(f.q, 3)}</td>
+        <td class="n">${num(f.maeWin && f.maeWin.p75)}</td></tr>` +
+        (e.stops && e.stops.pick ? `<tr><td colspan="8" class="mute small">Stop sugerido: <b>${esc(e.stops.pick)}</b> · ${Object.entries(e.stops.variants || {}).map(([k, v]) => `${esc(k)} lb ${num(v.lb)} (n ${esc(v.n)})`).join(' · ')}</td></tr>` : '');
+    }).join('') + '</tbody>';
+}
+
+function expTable(d) {
+  const rows = d.exploracion || [];
+  if (!rows.length) { $('exp').innerHTML = `<tr><td class="empty">Sin exploración todavía: hace falta al menos 2 días de data en algún símbolo.</td></tr>`; return; }
+  $('exp').innerHTML = `<thead><tr><th>Regla</th><th class="n">n</th><th class="n">Días</th><th class="n">% gan.</th><th class="n">E[R]</th><th class="n">Control</th><th class="n">Ventaja</th><th class="n">p</th></tr></thead><tbody>` +
+    rows.map(r => `<tr><td class="rule">${esc(r.regla)}</td><td class="n">${esc(r.n)}</td><td class="n">${esc(r.days)}</td><td class="n">${num(r.win, 0)}</td>
+      <td class="n ${sgn(r.expR)}">${num(r.expR)}</td><td class="n">${num(r.ctrlExpR)}</td><td class="n ${sgn(r.edgeVsCtrl)}">${num(r.edgeVsCtrl)}</td><td class="n">${num(r.p, 3)}</td></tr>`).join('') + '</tbody>';
+}
+
+function chgTable(d) {
+  const rows = d.cambios7d || [];
+  if (!rows.length) { $('chg').innerHTML = `<tr><td class="empty">Ningún cambio en los últimos 7 días.</td></tr>`; return; }
+  $('chg').innerHTML = `<thead><tr><th>Fecha</th><th>Regla</th><th>Cambio</th><th class="n">n fwd</th><th class="n">E[R] fwd</th></tr></thead><tbody>` +
+    rows.map(c => `<tr><td class="n">${esc(c.date)}</td><td class="rule">${esc(c.regla)}</td><td>${esc(STATUS[c.from] || c.from)} → <b>${esc(STATUS[c.to] || c.to)}</b>${c.why ? `<div class="why">${esc(c.why)}</div>` : ''}</td>
+      <td class="n">${esc(c.fwd && c.fwd.n)}</td><td class="n">${num(c.fwd && c.fwd.expR)}</td></tr>`).join('') + '</tbody>';
+}
+
+function render(d) {
+  const c = d.counts || {}, w = d.waiting || {};
+  const edge = (d.edge || []).length, test = (d.candidatos || []).length;
+  $('title').textContent = edge ? `${edge} ${edge === 1 ? 'regla con edge confirmado' : 'reglas con edge confirmado'}` :
+    test ? `${test} reglas en prueba, ninguna confirmada aún` : 'Buscador de patrones: juntando data';
+  const fase = (w.listos || []).length ? `Búsqueda completa en ${w.listos.join(', ')}.` :
+    (w.temprano || []).length ? `Arranque temprano en ${w.temprano.join(', ')} (menos de ${w.minDays} días).` :
+    `Esperando al menos ${w.earlyMinDays || 2} días de data en algún símbolo.`;
+  $('lead').textContent = `${fase} Nada cuenta como edge hasta sostenerse en velas posteriores a su registro.`;
+  $('kpis').innerHTML = [
+    ['Edge', c.edge || 0], ['En prueba', c.candidato || 0], ['Muertas', c.muerta || 0],
+    ['Pruebas en la última búsqueda', d.testsThisRun == null ? '—' : Number(d.testsThisRun).toLocaleString('es')]
+  ].map(([k, v]) => `<div class="kpi"><span class="mute small">${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
+  $('syms').innerHTML = Object.entries(d.data || {}).map(([s, n]) => `<span class="sym">${esc(s)} <i>${esc(n)} ${n === 1 ? 'día' : 'días'}</i></span>`).join('');
+  regTable(d); expTable(d); chgTable(d);
+  $('foot').textContent = `Actualizado ${ago(d.asOf)} · última vela ${d.lastBar ? new Date(d.lastBar).toLocaleString('es') : '—'} · última búsqueda ${ago(d.lastMine)}. Se recarga sola cada 5 min.`;
+}
+
+async function load() {
+  try {
+    const r = await fetch('https://raw.githubusercontent.com/jesusreyna2016/trader-os-bus/main/live/discovery.json?t=' + Date.now(), {cache: 'no-store'});
+    if (!r.ok) throw new Error(r.status);
+    render(await r.json());
+  } catch (e) {
+    $('lead').textContent = 'No se pudo leer live/discovery.json. La Action del Lab en trader-os-bus lo publica cada hora.';
+  }
+}
+
+const views = {reg: 'v-reg', exp: 'v-exp', chg: 'v-chg'};
+for (const k of Object.keys(views)) {
+  $('t-' + k).addEventListener('click', () => {
+    for (const j of Object.keys(views)) { $(views[j]).hidden = j !== k; $('t-' + j).setAttribute('aria-pressed', String(j === k)); }
+    try { localStorage.setItem('disc-tab', k); } catch (_) {}
+  });
+}
+try { const t = localStorage.getItem('disc-tab'); if (t && views[t]) $('t-' + t).click(); } catch (_) {}
+load();
+setInterval(load, 5 * 60 * 1000);
+}
+</script>
+</body>
+</html>
