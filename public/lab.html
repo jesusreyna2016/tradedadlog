@@ -144,7 +144,7 @@ function renderColl(){
   }
   h+="</div>";
   const tot=D.data.trades||0;
-  h+=`<div class="note">${tot.toLocaleString("es-MX")} operaciones simuladas · walk-forward desde ${need} días · costo ${D.costTicks} ticks por operación</div>`;
+  h+=`<div class="note">La barra cuenta días completos de NY (lunes a viernes, 9:30 a 16:00) desde ${esc(D.minDate||"·")}: los necesitan ORB, IB, perfil y pullback. ${tot.toLocaleString("es-MX")} operaciones simuladas en total (Rango iFVG, Mapa y Zonas usan todas las velas, también fin de semana y crypto) · walk-forward desde ${need} días · costo ${D.costTicks} ticks por operación</div>`;
   $("coll").innerHTML=h;
 }
 

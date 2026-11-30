@@ -330,7 +330,7 @@ async function getJSON(u,retry=1){try{const ac=new AbortController();const tm=se
   catch(e){if(retry>0){await new Promise(z=>setTimeout(z,400));return getJSON(u,retry-1);}return{__err:"net"};}}
 
 function inst(sym){const p=S.plan;return p&&!p.__err&&p.instruments?p.instruments[sym]:null;}
-function sig(sym){const d=inst(sym);return (d&&d.verdict&&d.verdict.signal)||null;}
+function sig(sym){const d=inst(sym);const v=(d&&d.verdict&&d.verdict.signal)||null;return v==="GO"&&ivPast(sym,d)?"WAIT":v;}
 function livePrice(sym){try{return S.market.symbols[sym].geo.close;}catch(e){return null;}}
 
 /* clock + live */
@@ -423,7 +423,7 @@ function lockedNow(){if(!LOCKOUT_UI)return false;const c=S.coach;if(!c||c.__err)
 /* la voz: en lenguaje llano, armada desde los datos (no vuelca la jerga cruda del plan).
    Entendible aunque no sepas de trading; los términos técnicos quedan con explicación al pasar el cursor. */
 function plainVoice(sym,d){
-  const parts=[];const sg=(d.verdict&&d.verdict.signal)||"WAIT";
+  const parts=[];const sg0=(d.verdict&&d.verdict.signal)||"WAIT";const sg=sg0==="GO"&&ivPast(sym,d)?"WAIT":sg0;
   const coach=S.coach&&!S.coach.__err?S.coach:null;
   if(lockedNow()){
     parts.push(`<span class="warn">${t("lockout")}</span> ${LANG==="es"?"Perdiste el stop del día o encadenaste pérdidas seguidas: hoy ya no se opera, diga lo que diga el plan.":"You hit the day stop or strung losses together: no more trading today, whatever the plan says."}`);
@@ -495,7 +495,7 @@ function renderEstructura(sym){
   let verdict="";
   if(ali){verdict=`<span class="${ali[1]}">${cap(ali[0])}</span>`;
     if(nT){const side=up>=dn?(es?"arriba":"up"):(es?"abajo":"down");const n=Math.max(up,dn);
-      verdict+=es?`: los marcos coinciden ${side} (${n} de ${nT}).`:`: timeframes agree ${side} (${n} of ${nT}).`;}
+      verdict+=es?`: los giros de corto plazo (CISD) apuntan ${side} (${n} de ${nT}).`:`: short-term turns (CISD) point ${side} (${n} of ${nT}).`;}
     else verdict+=".";}
   else if(reg){verdict=`<span class="${reg[1]}">${cap(reg[0])}</span>.`;}
   const arrow=v=>v===1?'<span class="up">▲</span>':v===-1?'<span class="dn">▼</span>':'<span class="mid">·</span>';
@@ -513,6 +513,35 @@ function renderEstructura(sym){
     (verdict?`<div class="sverdict">${verdict}</div>`:"")+
     (chips.length?`<div class="schips">${chips.join("")}</div>`:"")+
     (last?`<div class="slast">${last}</div>`:"");
+}
+// Cortex manda sus textos en inglés y con siglas de niveles: aquí se pasan a lenguaje llano.
+const CX_LVL={es:{PDH:"máximo de ayer",PDL:"mínimo de ayer",PWH:"máximo de la semana pasada",PWL:"mínimo de la semana pasada",
+  DO:"apertura del día",WO:"apertura de la semana",PVAH:"cima del valor de ayer",PPOC:"precio más operado ayer",PVAL:"base del valor de ayer",
+  ONH:"máximo de la noche",ONL:"mínimo de la noche",NYO:"apertura de NY",ASH:"máximo de Asia",ASL:"mínimo de Asia",
+  LNH:"máximo de Londres",LNL:"mínimo de Londres",EQH:"máximos iguales",EQL:"mínimos iguales",FVG:"hueco"},
+  en:{PDH:"yesterday's high",PDL:"yesterday's low",PWH:"last week's high",PWL:"last week's low",DO:"day open",WO:"week open",
+  PVAH:"top of yesterday's value",PPOC:"yesterday's most traded price",PVAL:"bottom of yesterday's value",ONH:"overnight high",ONL:"overnight low",
+  NYO:"NY open",ASH:"Asia high",ASL:"Asia low",LNH:"London high",LNL:"London low",EQH:"equal highs",EQL:"equal lows",FVG:"gap"}};
+const CX_WORDS=[[/prediction expired/g,"lectura caducada"],[/── New day ──/g,"── Nuevo día ──"],[/New York opens/g,"abre Nueva York"],
+  [/Phase: /g,"Fase: "],[/Regime: /g,"Régimen: "],[/Phase /g,"Fase "],[/Regime /g,"Régimen "],[/Prior value /g,"Valor de ayer "],
+  [/Last event /g,"Último evento "],[/Votes /g,"Votos "],[/Accumulation/g,"Acumulación"],[/Manipulation/g,"Manipulación"],
+  [/Expansion/g,"Expansión"],[/Distribution/g,"Distribución"],[/Mixed/g,"Mixto"],[/Trend/g,"Tendencia"],[/Chop/g,"sin rumbo"],
+  [/\bread\b/g,"lectura"],[/ accepted /g," aceptado "],[/ accepted$/g," aceptado"],[/ rejects /g," rechaza "],[/ lost\b/g," perdido"],
+  [/\bswept (?=[▲▼]|$)/g,"barrido "],[/\bswept\b/g,"barrió"],[/\babove /g,"sobre "],[/\bbelow /g,"bajo "],[/\breached /g,"llegó a "],
+  [/\bmissed /g,"falló "],[/\brange\b/g,"rango"],[/\btrend\b/g,"tendencia"],[/\bvalue\b/g,"valor"],[/\bevent\b/g,"evento"],
+  [/\btoday\b/g,"hoy"],[/\bLondon\b/g,"Londres"],[/\bClose\b/g,"Cierre"]];
+function cxText(s){
+  const es=LANG==="es",L=CX_LVL[es?"es":"en"];
+  let t=String(s==null?"":s);
+  if(es)for(const [re,to] of CX_WORDS)t=t.replace(re,to);
+  return t.replace(/(?<![A-Za-z])(PDH|PDL|PWH|PWL|PVAH|PPOC|PVAL|ONH|ONL|NYO|ASH|ASL|LNH|LNL|EQH|EQL|FVG|DO|WO)(?![A-Za-z])/g,(m)=>L[m]||m);
+}
+function cxRead(r){
+  const es=LANG==="es",m=String(r||"").trim().match(/^(UP|DOWN|RANGE)\s*(.*)$/);
+  if(!m)return cxText(r);
+  if(m[1]==="RANGE")return es?"◆ sin dirección":"◆ no direction";
+  const dir=m[1]==="UP"?(es?"▲ al alza":"▲ up"):(es?"▼ a la baja":"▼ down");
+  return m[2]?dir+(es?" hacia ":" toward ")+cxText(m[2]):dir;
 }
 // La memoria del día: lee market.json.symbols[SYM].cortex (TDL Cortex, src TDL_CX): fase del día,
 // régimen, historia por sesión, últimos eventos del diario y tipos de los últimos días. Contexto, no señal.
@@ -538,9 +567,9 @@ function renderCortex(sym){
   if(cx.adrPct!=null)chips.push(`<span class="chip" title="${es?"cuánto del rango diario normal lleva hoy":"how much of the normal daily range is used"}">ADR <b>${Math.round(cx.adrPct)}%</b></span>`);
   if(cx.htf)chips.push(`<span class="chip" title="${es?"D / W: vela anterior cerró fuera del rango previo (▲ / ▼) o dentro (◆). 1H: última ruptura de swing":"D / W: previous candle closed outside the prior range (▲ / ▼) or inside (◆). 1H: last swing break"}">${esc(cx.htf)}</span>`);
   if(cx.days&&cx.days.length)chips.push(`<span class="chip" title="${es?"últimos días: ▲T / ▼T tendencia, ↺ giro, ◆ rango":"last days: ▲T / ▼T trend, ↺ reversal, ◆ range"}">${es?"días":"days"} <b>${esc(cx.days.join(" "))}</b></span>`);
-  if(cx.read)chips.push(`<span class="chip" title="${es?"hacia dónde apunta el contexto; no ganó al azar":"where the context points; it did not beat random"}">${es?"lectura":"read"} <b>${esc(cx.read)}</b></span>`);
-  const story=(cx.story||[]).filter(Boolean);
-  const jl=(cx.journal||[]).slice(0,6);
+  if(cx.read)chips.push(`<span class="chip" title="${es?"hacia dónde apunta el contexto; no ganó al azar":"where the context points; it did not beat random"}">${es?"lectura":"read"} <b>${esc(cxRead(cx.read))}</b></span>`);
+  const story=(cx.story||[]).filter(Boolean).map(cxText);
+  const jl=(cx.journal||[]).slice(0,6).map(cxText);
   el.innerHTML=`<span class="k">${es?"la memoria del día · cortex":"the day's memory · cortex"}${cx.tf?" · "+esc(cx.tf)+"m":""}${age?" · "+age:""}</span>`+
     `<div class="sverdict">${es?"El mercado ":"The market "}${PH[cx.phase]||esc(cx.phase)}${d}.</div>`+
     `<div class="schips">${chips.join("")}</div>`+
@@ -622,14 +651,19 @@ function renderFocus(){
   }
   const sg=(d.verdict&&d.verdict.signal)||"WAIT";const locked=lockedNow();
   eb.innerHTML=`<b>${FOCUS}</b> · ${p.session||p.runType||""} · ${locked?(LANG==="es"?"pero estás en bloqueo":"but you're locked out"):(LANG==="es"?"el cerebro dice":"the brain says")}`;
+  // el plan se escribe antes; si el precio en vivo ya está al otro lado de la invalidación, el GO no vale
+  const ivX=ivPast(FOCUS,d);
   if(locked){dec.textContent=LANG==="es"?"EN BLOQUEO":"LOCKED OUT";dec.className="decision d-LOCK";}
+  else if(ivX&&sg==="GO"){dec.textContent=DEC.WAIT[LANG];dec.className="decision d-WAIT";}
   else{dec.textContent=DEC[sg][LANG];dec.className="decision d-"+sg;}
   const conv=tr(d.conviction),bias=(d.biasSession&&d.biasSession!=="NEUTRAL"&&d.biasSession)||d.biasDay||"NEUTRAL";
   dr.innerHTML=`${LANG==="es"?"sesgo":"bias"} ${bias}<br>${LANG==="es"?"convicción":"conviction"} ${conv||"·"}`;
   // data-health whisper: the plan's own alarm line explains an all-WAIT / frozen-feed run
   const sm=p.summary&&p.summary[LANG];
   hl.textContent=(sm&&sm[0]&&/^!!/.test(sm[0]))?sm[0].replace(/^!!\s*/,"⚠ "):"";
-  vo.innerHTML=plainVoice(FOCUS,d);
+  vo.innerHTML=(ivX?`<b style="color:var(--avoid)">${LANG==="es"
+      ?`El precio ya pasó la invalidación del plan (${Math.round(ivX.lvl).toLocaleString("en-US")}, ${Math.round(ivX.by)} pts más allá). Si la vela de 5m cierra así, el plan se anula: no entres por él.`
+      :`Price is already past the plan's invalidation (${Math.round(ivX.lvl).toLocaleString("en-US")}, ${Math.round(ivX.by)} pts beyond). If the 5m candle closes there, the plan is void: don't trade it.`}</b> `:"")+plainVoice(FOCUS,d);
   // aside: this instrument's own scenario + invalidation + the behavioral note for the focus
   const es=LANG==="es";
   const NF=v=>(v==null||isNaN(+v))?"·":Math.round(+v).toLocaleString("en-US");
@@ -644,7 +678,8 @@ function renderFocus(){
     bits.push(`<span class="k" style="color:var(--go)">${es?"si rechaza":"if it rejects"}</span>${es?"entra en":"enter"} <b>${NF(sa.entryZone[0])}-${NF(sa.entryZone[1])}</b>${chip(sa.entryZone[0],sa.entryZone[1])}${tgt?` → ${es?"objetivo":"target"} <b>${tgt}</b>`:""}`);}
   if(sb.trigger||sb.text){const z=(sb.zone&&sb.zone.length===2)?` → <b>${NF(sb.zone[0])}-${NF(sb.zone[1])}</b>`:"";
     bits.push(`<span class="k" style="color:var(--wait)">${es?"si rompe":"if it breaks"}</span>${gloss(pj(sb.trigger||sb.text))}${z}`);}
-  if(iv.text||iv.level){bits.push(`<span class="k" style="color:var(--avoid)">${es?"se acaba si":"it's over if"}</span>${gloss(pj(iv.text||""))}${iv.level?chip(iv.level):""}`);}
+  if(iv.text||iv.level){const past=ivX?` <span class="adist" style="color:var(--avoid)">${es?"· ya pasado por "+NF(ivX.by)+" pts":"· already "+NF(ivX.by)+" pts past"}</span>`:(iv.level?chip(iv.level):"");
+    bits.push(`<span class="k" style="color:var(--avoid)">${es?"se acaba si":"it's over if"}</span>${gloss(pj(iv.text||""))}${past}`);}
   if(p.focus&&p.focus.sym===FOCUS&&p.focus.note)bits.push(`<span class="k" style="color:var(--avoid)">${es?"ojo":"heads up"}</span>${gloss(tr(p.focus.note))}`);
   as.innerHTML=bits.map(b=>`<div class="asrow">${b}</div>`).join("")||"";
   drawTerrain(d);
@@ -795,6 +830,18 @@ function barsFor(sym){try{const k=sym==="ETH"?"ETHUSDT":sym;const a=S.bars.symbo
   const cut=sessOpen(sym),ms=(t)=>t>1e11?t:t*1000,f=a.filter(b=>ms(b[0])>=cut);
   return f.length>1?f:a;}catch(e){return null;}}
 // pulso del mercado: dato crudo en vivo del feed del indicador (feeds.json: feed:<SYM>)
+// ¿El precio en vivo ya cruzó la invalidación? Lado de la tesis: invalidación sobre la zona de entrada = corto
+// (se pasa por arriba); bajo la zona = largo. Sin zona, por el sesgo. Devuelve {lvl, by} o null.
+function ivPast(sym,d){
+  const iv=d&&d.invalidation,lvl=iv&&+(iv.level||iv.price);if(!lvl||isNaN(lvl))return null;
+  const fr=pget(sym),px=fr?parseFloat(fr.close):NaN;if(isNaN(px))return null;
+  const z=d.scenarioA&&d.scenarioA.entryZone;let side=0;
+  if(z&&z.length===2)side=lvl>Math.max(z[0],z[1])?-1:lvl<Math.min(z[0],z[1])?1:0;
+  if(!side){const b=(d.biasSession&&d.biasSession!=="NEUTRAL"&&d.biasSession)||d.biasDay;side=b==="SHORT"?-1:b==="LONG"?1:0;}
+  if(side===-1&&px>lvl)return {lvl,by:px-lvl};
+  if(side===1&&px<lvl)return {lvl,by:lvl-px};
+  return null;
+}
 function pget(sym){try{const f=S.feeds;if(!f||f.__err)return null;const w=f["feed:"+sym];if(!w)return null;return w.raw||w;}catch(e){return null;}}
 function tcget(sym){try{const f=S.feeds;if(!f||f.__err)return null;const w=f["trendcl:"+sym];if(!w)return null;return w.raw||w;}catch(e){return null;}}
 // jerga del plan -> palabras llanas (zonas y niveles del terreno y del portero)
@@ -872,10 +919,10 @@ function renderPulso(sym){
     let head,hcol,sub;
     if(up){head=(es?"Alineado":"Aligned")+" ▲";hcol="--go";sub=es?"Las tres temporalidades apuntan arriba.":"All three timeframes point up.";}
     else if(dn){head=(es?"Alineado":"Aligned")+" ▼";hcol="--avoid";sub=es?"Las tres temporalidades apuntan abajo.":"All three timeframes point down.";}
-    else{head=es?"Mixto":"Mixed";hcol="--wait";sub=es?"Los marcos no coinciden: el corto plazo va contra el fondo. Mejor esperar a que se alineen.":"The timeframes disagree: the short term runs against the backdrop. Better to wait for them to line up.";}
+    else{head=es?"Mixto":"Mixed";hcol="--wait";sub=es?"La tendencia de fondo (diario, 4H, 1H) no coincide: el corto plazo va contra el fondo. Mejor esperar a que se alineen.":"The backdrop trend (daily, 4H, 1H) disagrees: the short term runs against it. Better to wait for them to line up.";}
     const labs=[[es?"Diario":"Daily",dd],["4H",h4],["1H",h1]];
     const rh=labs.map(x=>`<div class="prow"><span>${x[0]}</span><span style="color:var(${acol(x[1])});font-size:.85rem">${arrow(x[1])}</span></div>`).join("");
-    c2=`<div class="pcard"><div class="pk">${es?"Marcos de tiempo":"Timeframes"}</div>`+
+    c2=`<div class="pcard"><div class="pk">${es?"Tendencia de fondo":"Backdrop trend"}</div>`+
       `<div class="pbig" style="color:var(${hcol})">${head}</div>`+
       `<div style="margin-top:12px">${rh}</div>`+
       `<div class="psub">${sub}${flip!=null?(es?` El sesgo cambia en <b>${I(flip)}</b>.`:` Bias flips at <b>${I(flip)}</b>.`):""}</div></div>`;}
