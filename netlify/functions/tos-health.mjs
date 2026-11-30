@@ -4,6 +4,8 @@
 // silenciosa (un plan que no se publico, un feed caido) se ve en segundos, no tres semanas
 // despues. Lo lee la pagina de salud y La Mesa.
 import { ghGet, ghPut } from './_gh-bus.mjs';
+import { getStore } from '@netlify/blobs';
+import { listSubs, sendTo } from './_push.mjs';
 
 export const config = { schedule: '*/15 * * * *' };
 
@@ -115,11 +117,12 @@ export default async function handler() {
     }
   }
 
+  const feedState = {};
   // ---- Velas del TDL Feed para el Lab (tvbars/<dia UTC>.json) ----
   // Por simbolo: ultima vela, y si trae o/h/l (FEED1 actualizado). Futuros respetan el
   // horario de mercado; ETH y BTC (crypto) se vigilan siempre.
   try {
-    const EDG = ['NQ', 'ES', 'GC', 'CL', 'ETH', 'BTC'];
+    const EDG = ['NQ', 'ES', 'GC', 'CL', 'YM', 'ETH', 'BTC'];
     const dayUTC = (ms) => new Date(ms).toISOString().slice(0, 10);
     const files = await Promise.all([dayUTC(now.getTime() - 864e5), dayUTC(now.getTime())]
       .map((d) => getJSON(`${RAW}/tvbars/${d}.json`)));
@@ -144,11 +147,13 @@ export default async function handler() {
       else {
         const age = Math.round((now.getTime() - L.t) / 60000) - 5;   // t = apertura de la vela
         oldest = Math.max(oldest ?? 0, age);
-        if (age >= 120) { st = 'bad'; why = `sin velas hace ${age >= 120 ? Math.round(age / 60) + 'h' : age + 'm'}`; }
-        else if (age >= 45) { st = 'warn'; why = `vieja (${age}m)`; }
+        // el snapshot espeja cada 15 min: hasta ~25 min de edad es normal
+        if (age >= 60) { st = 'bad'; why = `sin velas hace ${age >= 120 ? Math.round(age / 60) + 'h' : age + 'm'}`; }
+        else if (age >= 35) { st = 'warn'; why = `vieja (${age}m)`; }
         else if (!L.ohlc) { st = 'warn'; why = 'FEED1 sin o/h/l: actualizar TDL Feed'; }
       }
       if (st === 'warn' || st === 'bad') probs.push(`${sym} ${why}`);
+      feedState[sym] = { st, why };
       if (rank(st) > rank(worst)) worst = st;
     }
     const note = probs.length ? probs.join(' · ') : (closed ? 'futuros cerrados · crypto al dia' : 'al dia');
@@ -157,6 +162,9 @@ export default async function handler() {
   } catch (e) {
     items.push({ key: 'tvbars', label: 'Velas para el Lab', writer: 'TDL Feed', status: 'warn', ageMin: null, at: null, note: `chequeo fallo: ${e.message}` });
   }
+
+  // ---- Push: feed caido (una vez por caida) y avisos del Lab (operaciones en sombra) ----
+  const pushed = await pushLab(feedState, now).catch((e) => ({ error: e.message }));
 
   const overall = items.reduce((w, it) => Math.max(w, rank(it.status)), 0);
   const status = ['ok', 'warn', 'bad'][overall];
@@ -168,6 +176,7 @@ export default async function handler() {
     marketOpen: !closed,
     issues,
     items,
+    pushed,
   };
 
   const token = process.env.TOS_BUS_TOKEN;
@@ -188,4 +197,44 @@ export default async function handler() {
     }
   }
   return new Response(JSON.stringify(health), { status: 200, headers: { 'content-type': 'application/json' } });
+}
+
+
+// Avisos al telefono desde el watchdog (corre cada 15 min):
+//  - feed: un simbolo lleva >= 35 min sin velas con el mercado abierto -> un aviso por caida;
+//    cuando vuelve, un aviso de "volvio".
+//  - lab: live/alerts.json (lo escribe lab/shadow.py en trader-os-bus) -> cada aviso una sola vez,
+//    solo los de menos de 3 h y como mucho 6 por corrida (lo demas queda en la pagina).
+async function pushLab(feedState, now) {
+  const subs = await listSubs();
+  if (!subs.length) return { skipped: 'sin suscripciones' };
+  const s = getStore('push');
+  const sent = [];
+  const send = async (payload) => { for (const sub of subs) await sendTo(sub, payload).catch(() => null); };
+  for (const [sym, f] of Object.entries(feedState)) {
+    const key = `labfeed:${sym}`;
+    const was = await s.get(key).catch(() => null);
+    if ((f.st === 'warn' || f.st === 'bad') && !was) {
+      await send({ title: `${sym}: el TDL Feed dejó de mandar velas`, body: `${f.why}. El Lab y el buscador de patrones están ciegos en ${sym}: revisa el gráfico y la alerta del TDL Feed en TradingView.`, tag: `labfeed-${sym}`, url: '/lab.html' });
+      await s.set(key, String(now.getTime()));
+      sent.push(`feed ${sym}`);
+    } else if (f.st === 'ok' && was) {
+      await send({ title: `${sym}: el TDL Feed volvió`, body: 'Las velas llegan otra vez.', tag: `labfeed-${sym}`, url: '/lab.html' });
+      await s.delete(key).catch(() => {});
+      sent.push(`feed ${sym} ok`);
+    }
+  }
+  const al = await getJSON(`${RAW}/live/alerts.json`);
+  let n = 0;
+  for (const a of (al && al.alerts) || []) {
+    if (n >= 6) break;
+    if (now.getTime() - Date.parse(a.at) > 3 * 3600 * 1000) continue;
+    const key = `labalert:${a.id}`.slice(0, 500);
+    if (await s.get(key).catch(() => null)) continue;
+    await send({ title: a.title, body: a.body, tag: `lab-${a.kind}-${a.sym}`, url: '/patrones.html' });
+    await s.set(key, '1');
+    sent.push(a.id);
+    n++;
+  }
+  return { sent };
 }

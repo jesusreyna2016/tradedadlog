@@ -61,6 +61,8 @@ pre,.scroll{overflow-x:auto}
   <div class="tabs" role="group" aria-label="Vista">
     <button id="t-reg" aria-pressed="true">Registro</button>
     <button id="t-exp" aria-pressed="false">Exploración</button>
+    <button id="t-sh" aria-pressed="false">Sombra</button>
+    <button id="t-me" aria-pressed="false">Tus trades</button>
     <button id="t-chg" aria-pressed="false">Cambios 7 días</button>
   </div>
 
@@ -74,6 +76,18 @@ pre,.scroll{overflow-x:auto}
     <h2>Exploración de hoy</h2>
     <p class="mute small">Las mejores de la búsqueda por ventaja sobre el control, pasen o no el filtro. Es in-sample: hipótesis, no resultados.</p>
     <div class="scroll"><table class="stack" id="exp"></table></div>
+  </div>
+
+  <div class="panel" id="v-sh" hidden>
+    <h2>Operaciones en sombra</h2>
+    <p class="mute small">Cada regla con edge que se cumple abre una operación en papel con el stop sugerido y el tamaño del Coach. Se resuelve sola y te llega un push al abrir y al cerrar.</p>
+    <div class="scroll"><table class="stack" id="sh"></table></div>
+  </div>
+
+  <div class="panel" id="v-me" hidden>
+    <h2>Tus trades contra el registro</h2>
+    <p class="mute small">Cada trade cerrado se cruza con las reglas: ¿tu entrada coincidía (±2 velas, misma dirección) con una regla con edge, con una en prueba o con ninguna?</p>
+    <div class="kpis" id="me"></div>
   </div>
 
   <div class="panel" id="v-chg" hidden>
@@ -146,6 +160,21 @@ function chgTable(d) {
       <td class="n">${esc(c.fwd && c.fwd.n)}</td><td class="n">${num(c.fwd && c.fwd.expR)}</td></tr>`).join('') + '</tbody>';
 }
 
+function shTable(d) {
+  const sh = d.shadow || {}, open = sh.open || [], sum = Object.values(sh.summary || {}), rec = (sh.recent || []).slice().reverse();
+  if (!open.length && !sum.length) { $('sh').innerHTML = `<tr><td class="empty">Sin operaciones en sombra todavía: empiezan cuando una regla llega a edge.</td></tr>`; return; }
+  const o = open.map(x => `<tr><td class="rule">${esc(x.regla)}<div class="why">${esc(x.sym)} ${esc(x.dir)} · abierta</div></td><td class="n">${num(x.entry)}</td><td class="n">${num(x.stop)}</td><td class="n">${x.target == null ? '12 velas' : num(x.target)}</td><td class="n">${esc(x.size && x.size.units)}</td><td class="n">—</td></tr>`).join('');
+  const c = rec.map(x => `<tr><td class="rule">${esc(x.regla)}<div class="why">${esc(x.sym)} ${esc(x.dir)} · ${esc(x.result && x.result.how)}</div></td><td class="n">${num(x.entry)}</td><td class="n">${num(x.stop)}</td><td class="n">${x.target == null ? '12 velas' : num(x.target)}</td><td class="n">${esc(x.size && x.size.units)}</td><td class="n ${sgn(x.result && x.result.r)}">${num(x.result && x.result.r)}</td></tr>`).join('');
+  const s = sum.map(v => `<tr><td class="rule">${esc(v.regla)}<div class="why">resumen · aviso típico a ${esc(v.lagMinP50)} min</div></td><td class="n" colspan="2">n ${esc(v.n)} · ${num(v.win, 0)}% gan.</td><td class="n" colspan="2">${num(v.usd)} $</td><td class="n ${sgn(v.expR)}">${num(v.expR)}</td></tr>`).join('');
+  $('sh').innerHTML = `<thead><tr><th>Regla</th><th class="n">Entrada</th><th class="n">Stop</th><th class="n">Objetivo</th><th class="n">Unidades</th><th class="n">R</th></tr></thead><tbody>${s}${o}${c}</tbody>`;
+}
+
+function meCards(d) {
+  const m = d.myTrades || {};
+  const g = [['Con regla edge', m.edge], ['Con regla en prueba', m['en prueba']], ['Fuera de toda regla', m.ninguna]];
+  $('me').innerHTML = g.map(([k, v]) => `<div class="kpi"><span class="mute small">${esc(k)}</span><b class="${sgn(v && v.R)}">${num(v && v.R)} R</b><span class="small mute">${esc((v && v.n) || 0)} trades · ${num(v && v.pnl)} $</span></div>`).join('');
+}
+
 function render(d) {
   const c = d.counts || {}, w = d.waiting || {};
   const edge = (d.edge || []).length, test = (d.candidatos || []).length;
@@ -160,7 +189,7 @@ function render(d) {
     ['Pruebas en la última búsqueda', d.testsThisRun == null ? '—' : Number(d.testsThisRun).toLocaleString('es')]
   ].map(([k, v]) => `<div class="kpi"><span class="mute small">${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
   $('syms').innerHTML = Object.entries(d.data || {}).map(([s, n]) => `<span class="sym">${esc(s)} <i>${esc(n)} ${n === 1 ? 'día' : 'días'}</i></span>`).join('');
-  regTable(d); expTable(d); chgTable(d);
+  regTable(d); expTable(d); chgTable(d); shTable(d); meCards(d);
   $('foot').textContent = `Actualizado ${ago(d.asOf)} · última vela ${d.lastBar ? new Date(d.lastBar).toLocaleString('es') : '—'} · última búsqueda ${ago(d.lastMine)}. Se recarga sola cada 5 min.`;
 }
 
@@ -174,7 +203,7 @@ async function load() {
   }
 }
 
-const views = {reg: 'v-reg', exp: 'v-exp', chg: 'v-chg'};
+const views = {reg: 'v-reg', exp: 'v-exp', sh: 'v-sh', me: 'v-me', chg: 'v-chg'};
 for (const k of Object.keys(views)) {
   $('t-' + k).addEventListener('click', () => {
     for (const j of Object.keys(views)) { $(views[j]).hidden = j !== k; $('t-' + j).setAttribute('aria-pressed', String(j === k)); }
