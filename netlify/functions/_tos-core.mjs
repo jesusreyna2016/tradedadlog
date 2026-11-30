@@ -89,6 +89,14 @@ export async function tosIngestBody(body){
       await store.setJSON(`state:tdl_cx:${ln.sym}`, { src: ln.src, sym: ln.sym, ev: 'STATE', fmt: ln.fmt, raw: ln.obj, receivedAt: now });
       nState++;
       const t = Number(ln.obj.time) || Date.now();
+      // historia corta del estado (fase, ubicacion, SMT) para cruzarla con los trades en tos-coach
+      try {
+        const hk = `hist:tdl_cx:${ln.sym}`;
+        const h = (await store.get(hk, { type: 'json' })) || [];
+        h.push({ t, ph: ln.obj.phase || null, pd: Number(ln.obj.phaseDir) || 0, rg: ln.obj.regime || null,
+          loc: ln.obj.loc != null ? String(ln.obj.loc) : null, smt: Number(ln.obj.smt) || 0, rd: ln.obj.read || null });
+        await store.setJSON(hk, h.filter((x) => x.t >= t - 3 * 864e5).slice(-600));
+      } catch { /* la historia es opcional: el estado ya quedo guardado */ }
       for(const txt of (Array.isArray(ln.obj.events) ? ln.obj.events : [])){
         const ok = await appendEvent(store, { t, src: 'tdl_cx', sym: ln.sym, tf: ln.obj.tf || null,
           event: 'JOURNAL', kind: String(txt).slice(0, 120), data: null, receivedAt: now });

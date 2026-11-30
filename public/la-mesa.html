@@ -530,7 +530,8 @@ const CX_WORDS=[[/prediction expired/g,"lectura caducada"],[/── New day ─�
   [/\bread\b/g,"lectura"],[/ accepted /g," aceptado "],[/ accepted$/g," aceptado"],[/ rejects /g," rechaza "],[/ lost\b/g," perdido"],
   [/\bswept (?=[▲▼]|$)/g,"barrido "],[/\bswept\b/g,"barrió"],[/\babove /g,"sobre "],[/\bbelow /g,"bajo "],[/\breached /g,"llegó a "],
   [/\bmissed /g,"falló "],[/\brange\b/g,"rango"],[/\btrend\b/g,"tendencia"],[/\bvalue\b/g,"valor"],[/\bevent\b/g,"evento"],
-  [/\btoday\b/g,"hoy"],[/\bLondon\b/g,"Londres"],[/\bClose\b/g,"Cierre"]];
+  [/\btoday\b/g,"hoy"],[/\bLondon\b/g,"Londres"],[/\bClose\b/g,"Cierre"],
+  [/ touched\b/g," tocados"],[/\bbroke\b/g,"rompió"],[/does not confirm the high/g,"no confirma el máximo"],[/does not confirm the low/g,"no confirma el mínimo"]];
 function cxText(s){
   const es=LANG==="es",L=CX_LVL[es?"es":"en"];
   let t=String(s==null?"":s);
@@ -1097,6 +1098,14 @@ function renderDisciplina(){
     cards.push(`<div class="pcard"><div class="pk">${es?"Fuera de zona":"Out of zone"}</div>`+
       `<div class="pbig" style="color:var(${ozCol})">${oz.count}<small> ${es?"de":"of"} ${oz.ofTrades}</small></div>`+
       `<div class="psub">${oz.count>0?(es?`${money(oz.pnl)} en tierra de nadie. Tu fuga.`:`${money(oz.pnl)} in no-man's-land. Your leak.`):(es?"Todas en nivel. Bien.":"All at a level. Good.")}</div></div>`);}
+  // Cortex en tus trades: en qué momento del mapa entraste (disciplina, no ventaja)
+  const cc=c.cortexCtx;
+  if(cc&&cc.n){const PHN={ACCUMULATION:es?"rango":"range",MANIPULATION:es?"tras un barrido":"after a sweep",EXPANSION:es?"en tendencia":"trending",DISTRIBUTION:es?"con el día gastado":"day spent"};
+    const ph=Object.entries(cc.byPhase||{}).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`${v} ${PHN[k]||k.toLowerCase()}`).join(" · ");
+    const bad=cc.noMansLand+cc.smtAgainst;
+    cards.push(`<div class="pcard"><div class="pk">${es?"Según Cortex":"Per Cortex"}</div>`+
+      `<div class="pbig" style="color:var(${cc.noMansLand?"--avoid":"--go"})">${cc.atLevel}<small> ${es?"de":"of"} ${cc.n} ${es?"en nivel":"at a level"}</small></div>`+
+      `<div class="psub">${ph?ph+". ":""}${cc.noMansLand?(es?`${cc.noMansLand} en tierra de nadie. `:`${cc.noMansLand} in no man's land. `):""}${cc.smtAgainst?(es?`${cc.smtAgainst} contra un aviso SMT. `:`${cc.smtAgainst} against an SMT warning. `):""}${bad?"":(es?"Entraste donde el mapa tenía sentido.":"You entered where the map made sense.")}</div></div>`);}
   // racha
   const stk=c.disciplineStreak;
   cards.push(`<div class="pcard"><div class="pk">${es?"Racha disciplina":"Discipline streak"}</div>`+

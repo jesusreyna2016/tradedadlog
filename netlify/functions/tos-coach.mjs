@@ -237,6 +237,27 @@ export async function runCoach() {
   for (const t of trades) { const lv = levelsBySym[t.sym]; if (lv && t.entry != null) { const d = nearestDist(t.entry, lv.levels); t.distZone = Math.round(d); if (d > lv.tol) { t.flags.push('NO_ZONE'); offZoneCount++; offZonePnl += t.pnl; } } }
   for (const o of openRows) { const lv = levelsBySym[o.sym]; if (lv && o.entry != null) { const d = nearestDist(o.entry, lv.levels); o.distZone = Math.round(d); if (d > lv.tol) o.flags.push('NO_ZONE'); } }
 
+  // 2b. Cortex en tus trades: el estado de Cortex (fase, ubicacion, SMT) al abrir cada trade.
+  // Mide tu disciplina contra el mapa, no si el mercado tiene ventaja.
+  const cortexCtx = { n: 0, atLevel: 0, noMansLand: 0, byPhase: {}, smtAgainst: 0 };
+  try {
+    const tos = getStore('tos');
+    const hist = {};
+    const ms = (v) => { if (v == null) return null; const n = Number(v); if (!isNaN(n)) return n < 1e12 ? n * 1000 : n; const p = Date.parse(v); return isNaN(p) ? null : p; };
+    for (const t of [...trades, ...openRows]) {
+      const at = ms(t.openedAt); if (!t.sym || at == null) continue;
+      if (!(t.sym in hist)) hist[t.sym] = (await tos.get(`hist:tdl_cx:${t.sym}`, { type: 'json' })) || [];
+      let s = null; for (const x of hist[t.sym]) { if (x.t <= at) s = x; else break; }
+      if (!s || at - s.t > 4 * 36e5) continue;
+      const dir = /^(buy|long)/i.test(String(t.side || '')) ? 1 : /^(sell|short)/i.test(String(t.side || '')) ? -1 : 0;
+      t.cortex = { phase: s.ph, regime: s.rg, loc: s.loc, smt: s.smt, read: s.rd };
+      cortexCtx.n++;
+      if (s.loc) cortexCtx.atLevel++; else if (s.loc === '') cortexCtx.noMansLand++;
+      if (s.ph) cortexCtx.byPhase[s.ph] = (cortexCtx.byPhase[s.ph] || 0) + 1;
+      if (dir && s.smt && dir !== s.smt) cortexCtx.smtAgainst++;
+    }
+  } catch { /* sin historia de Cortex: el Coach sigue igual */ }
+
   // 3. estado del dia
   let state = 'OK';
   if (dayPnl <= -CFG.dayStop || lossStreak >= CFG.lossStreakLock) state = 'LOCKOUT';
@@ -290,6 +311,7 @@ export async function runCoach() {
       maxLossStreak
     },
     offZone: { count: offZoneCount, pnl: Math.round(offZonePnl * 100) / 100, ofTrades: trades.length },
+    cortexCtx,
     dataHealth: { scanned: accounts.length, total: totalAccounts, ok: accounts.length - failedAccts.length, failed: failedAccts, partial: failedAccts.length > 0 },
     openFlags,
     todayTrades: trades,
