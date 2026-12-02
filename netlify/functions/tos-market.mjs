@@ -98,6 +98,9 @@ export async function runMarket() {
     // Zones (TDL_ZN STATE): plan del dia, valor frente al value area de ayer, zona principal. Contexto, no senal.
     const zn = get('tdl_zn', sym);
     const znRec = feeds[`tdl_zn:${sym}`];
+    // Trend (TDL_TR STATE): veredicto, régimen, checklist y zona de retroceso. Contexto, no señal.
+    const tr = get('tdl_tr', sym);
+    const trRec = feeds[`tdl_tr:${sym}`];
 
     symbols[sym] = {
       verdict: cmd?.verdict || null,
@@ -158,6 +161,26 @@ export async function runMarket() {
         loc: zn.loc || null,
         close: n(zn.close),
         t: n(zn.time)
+      } : null,
+      trend: tr ? {
+        asOf: trRec?.receivedAt || null,
+        tf: tr.tf || null,
+        verdict: tr.verdict || null,
+        regime: tr.regime || null,
+        dir: n(tr.trend),
+        score: n(tr.score),
+        health: n(tr.health),
+        check: n(tr.check),
+        checks: Array.isArray(tr.checks) ? tr.checks.map(Number) : [],
+        reversal: n(tr.reversal),
+        htf: Array.isArray(tr.htf) ? tr.htf.map(Number) : [],
+        session: tr.session || null,
+        adrPct: n(tr.adrPct),
+        zone: tr.zone ? { dir: n(tr.zone.dir), bot: n(tr.zone.bot), top: n(tr.zone.top), mid: n(tr.zone.mid),
+          stop: n(tr.zone.stop), t1: n(tr.zone.t1), t2: n(tr.zone.t2), rr: n(tr.zone.rr), grade: tr.zone.grade || null,
+          noEdge: tr.zone.noEdge === true, tight: tr.zone.tight === true, inside: tr.zone.in === true } : null,
+        close: n(tr.close),
+        t: n(tr.time)
       } : null
     };
   }

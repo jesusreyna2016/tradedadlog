@@ -240,6 +240,7 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
   <div class="struct" id="structRead"></div>
   <div class="struct cortex" id="cortexRead"></div>
   <div class="struct cortex" id="zonesRead"></div>
+  <div class="struct cortex" id="trendRead"></div>
 
   <div class="terrain-wrap">
     <div class="terrain-head"><h2 id="terrainTitle">El terreno</h2><span class="where" id="where"></span></div>
@@ -642,6 +643,58 @@ function renderZones(sym){
     `<div class="schips">${chips.join("")}</div>`+
     `<div class="cnote">${es?"Contexto, no señal: dice dónde mirar. Las zonas aún no se han medido contra el azar.":"Context, not a signal: it says where to look. The zones have not been measured against random yet."}</div>`;
 }
+// La tendencia ahora: lee market.json.symbols[SYM].trend (TDL Trend, src TDL_TR, kind STATE): veredicto,
+// régimen, checklist de 6 y zona de retroceso proyectada. Contexto, no señal (la zona no superó al 50 % fijo).
+function renderTrend(sym){
+  const el=document.getElementById("trendRead");if(!el)return;
+  const es=LANG==="es";
+  const m=S.market&&S.market.symbols&&S.market.symbols[sym];
+  const t=m&&m.trend;
+  if(!t||!t.verdict){el.innerHTML="";return;}
+  const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  const px=v=>v==null?"·":Number(v).toLocaleString(es?"es-MX":"en-US",{maximumFractionDigits:2});
+  const ageH=t.asOf?(Date.now()-Date.parse(t.asOf))/36e5:null;
+  const age=ageH==null?"":ageH<1?(es?"hace "+Math.max(1,Math.round(ageH*60))+" min":Math.max(1,Math.round(ageH*60))+" min ago"):(es?"hace "+Math.round(ageH)+" h":Math.round(ageH)+" h ago");
+  const up=t.dir===1, z=t.zone;
+  const V={
+    WAIT_REVERSAL:es?"Esperar: hay señales de giro contra la tendencia.":"Wait: there are signs of a turn against the trend.",
+    WAIT_CHOP:es?"Esperar: el mercado está picado, sin dirección clara.":"Wait: the market is choppy, with no clear direction.",
+    WAIT_SQUEEZE:es?"Esperar: el mercado está comprimido; suele venir un movimiento fuerte.":"Wait: the market is compressed; a strong move often follows.",
+    RANGE:es?"Rango: se mueve entre un techo y un suelo. Solo los bordes.":"Range: it moves between a ceiling and a floor. Only the edges.",
+    ZONE_TRIGGER:es?"El precio está en la zona de retroceso y ya giró a favor: momento de mirar.":"Price is in the pullback zone and has already turned in favour: time to look.",
+    IN_ZONE:es?"El precio está en la zona de retroceso: esperar que gire a favor.":"Price is in the pullback zone: wait for it to turn in favour.",
+    BUY_PULLBACKS:es?"Tendencia alcista: comprar cuando retroceda a su zona, no en el máximo.":"Uptrend: buy when it pulls back to its zone, not at the high.",
+    SELL_RALLIES:es?"Tendencia bajista: vender cuando rebote a su zona, no en el mínimo.":"Downtrend: sell when it bounces to its zone, not at the low.",
+    EXPANSION:es?"Movimiento fuerte en marcha: no perseguirlo.":"A strong move is under way: don't chase it.",
+    TRANSITION:es?"Transición: la tendencia no está clara. Esperar.":"Transition: the trend is unclear. Wait."};
+  const RG={TREND_UP:es?"tendencia ▲":"trend ▲",TREND_DOWN:es?"tendencia ▼":"trend ▼",EXPANSION_UP:es?"expansión ▲":"expansion ▲",EXPANSION_DOWN:es?"expansión ▼":"expansion ▼",
+    RANGE:es?"rango":"range",CHOP:"chop",SQUEEZE:es?"compresión":"squeeze",TRANSITION:es?"transición":"transition"};
+  const CK=es?["tendencia establecida","marcos mayores a favor","sin giro en contra","queda rango del día","la sesión tiene recorrido","zona con R:R ≥ 1.5"]:
+    ["established trend","higher timeframes agree","no turn against","day range left","session has travel","zone R:R ≥ 1.5"];
+  const story=[];
+  if(z&&z.mid!=null){
+    const buy=z.dir===1;
+    story.push((buy?(es?"Zona de compra ":"Buy zone "):(es?"Zona de venta ":"Sell zone "))+px(z.bot)+" · "+px(z.top)+
+      (es?", stop en ":", stop at ")+px(z.stop)+(z.tight?(es?" (ajustado: rindió más aquí)":" (tight: it did better here)"):"")+
+      (es?", objetivo ":", target ")+px(z.t1)+(z.t2!=null?(es?" y luego ":" then ")+px(z.t2):"")+(z.rr!=null?" · "+z.rr.toFixed(1)+"R":"")+
+      (z.grade?(es?" · nota ":" · grade ")+esc(z.grade):"")+".");
+    if(z.noEdge)story.push(es?"En este símbolo y marco la zona no ha rendido más que un retroceso fijo al 50 %: úsala como mapa.":"On this symbol and timeframe the zone has not beaten a fixed 50% pullback: use it as a map.");
+  }
+  if(t.reversal)story.push(es?"Ojo: varias señales de giro van contra la tendencia.":"Careful: several turn signals point against the trend.");
+  const chips=[];
+  if(t.regime)chips.push(`<span class="chip">${es?"régimen":"regime"} <b>${esc(RG[t.regime]||t.regime)}</b></span>`);
+  if(t.score!=null)chips.push(`<span class="chip" title="${es?"fuerza de la tendencia de 0 a 100":"trend strength from 0 to 100"}">${es?"fuerza":"strength"} <b>${t.score}/100</b></span>`);
+  if(t.check!=null){const tip=CK.map((c,i)=>(t.checks[i]?"✓ ":"✗ ")+c).join("\n");
+    chips.push(`<span class="chip" title="${esc(tip)}">${es?"checklist":"checklist"} <b class="${t.check>=5?"up":t.check<=2?"dn":""}">${t.check}/6</b></span>`);}
+  if(t.htf&&t.htf.length)chips.push(`<span class="chip" title="${es?"dirección de los dos marcos mayores":"direction of the two higher timeframes"}">HTF <b>${t.htf.map(d=>d===1?"▲":d===-1?"▼":"◆").join(" ")}</b></span>`);
+  if(t.adrPct!=null)chips.push(`<span class="chip">ADR <b class="${t.adrPct>=100?"dn":""}">${Math.round(t.adrPct)}%</b></span>`);
+  if(t.session)chips.push(`<span class="chip">${es?"sesión":"session"} <b>${esc(t.session)}</b></span>`);
+  el.innerHTML=`<span class="k">${es?"la tendencia ahora · tdl tr":"the trend now · tdl tr"}${t.tf?" · "+esc(t.tf)+"m":""}${age?" · "+age:""}</span>`+
+    `<div class="sverdict ${up?"up":t.dir===-1?"dn":""}">${V[t.verdict]||esc(t.verdict)}</div>`+
+    (story.length?`<ul class="story">${story.map(s=>`<li>${s}</li>`).join("")}</ul>`:"")+
+    `<div class="schips">${chips.join("")}</div>`+
+    `<div class="cnote">${es?"Contexto, no señal: la zona proyectada se midió contra un retroceso fijo al 50 % y no lo superó.":"Context, not a signal: the projected zone was measured against a fixed 50% pullback and did not beat it."}</div>`;
+}
 // ¿Qué está en juego hoy?: brief macro del día compuesto por el cerebro (plan.json), en llano.
 // newsRisk (nivel + nota) · calendarContext · macroContext.drivers (titulares reales + a qué afectan)
 // · crossAsset (VIX/DXY/bonos) · dayThesis[símbolo] · personal (nota de conducta del día).
@@ -698,7 +751,7 @@ function renderStakes(){
 }
 function renderFocus(){
   const p=S.plan;const d=inst(FOCUS);
-  renderPulso(FOCUS);renderGate(FOCUS);renderEstructura(FOCUS);renderCortex(FOCUS);renderZones(FOCUS);renderStakes();
+  renderPulso(FOCUS);renderGate(FOCUS);renderEstructura(FOCUS);renderCortex(FOCUS);renderZones(FOCUS);renderTrend(FOCUS);renderStakes();
   const eb=document.getElementById("eyebrow"),dec=document.getElementById("decision"),vo=document.getElementById("voice"),
     dr=document.getElementById("decrip"),as=document.getElementById("aside");
   const hl=document.getElementById("healthline");
