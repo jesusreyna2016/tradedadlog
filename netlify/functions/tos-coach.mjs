@@ -193,6 +193,14 @@ export async function runCoach() {
     }
   }
 
+  // NO_STOP pegajoso: una posicion que el Coach vio abierta SIN stop sigue marcada al cerrarse.
+  // Antes el flag solo vivia mientras estaba abierta y el trade cerrado salia limpio (BTC 4-dic:
+  // 2.5 h sin stop, -4.21R, y trader.json sin flag duro).
+  const posKey = (acct, at) => { const n = Number(at); if (!acct || !n) return null; return acct + '|' + Math.round((n < 1e12 ? n * 1000 : n) / 1000); };
+  const seenNoStop = new Set();
+  for (const o of (prev.openPositions || [])) if (!o.hadStop) { const k = posKey(o.acct, o.openedAt); if (k) seenNoStop.add(k); }
+  for (const t of (prev.todayTrades || [])) if ((t.flags || []).includes('NO_STOP')) { const k = posKey(t.acct, t.openedAt); if (k) seenNoStop.add(k); }
+
   trades.sort((x, y) => (x.openedAt || 0) - (y.openedAt || 0));
 
   // 2. reglas fiables + racha de perdidas
@@ -204,6 +212,7 @@ export async function runCoach() {
       t.flags.push('R1_REVENGE'); violations++;
     }
     if (i + 1 > CFG.maxTrades) { t.flags.push('OVER_MAX_TRADES'); violations++; }
+    if (seenNoStop.has(posKey(t.acct, t.openedAt))) { t.flags.push('NO_STOP'); violations++; }
     if (dayPnl <= -CFG.dayStop) t.flags.push('DAY_STOP_HIT');
     const loss = (t.r != null ? t.r < 0 : t.pnl < 0);
     if (loss) { lossStreak++; maxLossStreak = Math.max(maxLossStreak, lossStreak); lastLossAt = t.closedAt || t.openedAt; }
