@@ -789,10 +789,13 @@ function drawTerrain(d,symOver){
   const sa=d.scenarioA||{};const targets=[];if(sa.target)targets.push({price:sa.target,name:LANG==="es"?"objetivo":"target"});if(sa.target2)targets.push({price:sa.target2,name:LANG==="es"?"obj 2":"tgt 2"});
   const invLv=(d.invalidation&&(d.invalidation.level||d.invalidation.price))|| (findKL(kl,"vwap")||{}).price || null;
   let price=livePrice(sym);
+  if(price==null&&isCrypto(sym)){const bb=barsFor(sym);if(bb&&bb.length)price=bb[bb.length-1][4];}
   // plan ref price if no market or market far from anchors
   const z0=zones[0];
   if(z0){const ref=z0.dir==="SHORT"?z0.lo-(d.zones[0].distPts||0):z0.hi+(d.zones[0].distPts||0);
-    if(price==null||Math.abs(price-ref)>((d.expectedMove&&d.expectedMove.high)||300)*2.2)price=ref;}
+    // cripto: el plan no trae expectedMove y el tope de 300*2.2 pts es nada para BTC: el precio en vivo
+    // quedaba reemplazado por el de referencia del plan ("ahora 42,783" con BTC en 43,960). En cripto manda el vivo.
+    if(price==null||(!isCrypto(sym)&&Math.abs(price-ref)>((d.expectedMove&&d.expectedMove.high)||300)*2.2))price=ref;}
   if(price==null&&kl.length)price=kl[0].price;
   // scale window around price
   const em=d.expectedMove||{};const near=[...zones.map(z=>Math.abs(((z.lo+z.hi)/2)-price)),...kl.map(k=>Math.abs(k.price-price))].filter(x=>!isNaN(x));
