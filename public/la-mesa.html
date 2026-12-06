@@ -350,12 +350,15 @@ function tick(){
 /* switcher */
 function renderSwitch(){
   const el=document.getElementById("switch");const list=[...SYMS];
-  if(S.crypto&&!S.crypto.__err)list.push("ETH");
-  el.innerHTML=list.map(s=>{const v=s==="ETH"?cryptoSig():sig(s);
+  if(S.crypto&&!S.crypto.__err)CRYPTO.forEach(c=>{if(cryptoInst(c))list.push(c);});
+  el.innerHTML=list.map(s=>{const v=isCrypto(s)?cryptoSig(s):sig(s);
     return `<button data-s="${s}" aria-selected="${s===FOCUS}">${s}<span class="v ${v?'v-'+v:''}">${v||'·'}</span></button>`;}).join("");
   el.querySelectorAll("button").forEach(b=>b.onclick=()=>{FOCUS=b.dataset.s;renderFocus();renderSwitch();});
 }
-function cryptoSig(){try{const c=S.crypto.instruments;const s=c.ETHUSDT||c.ETH;return s.verdict.signal;}catch(e){return null;}}
+const CRYPTO=["ETH","BTC"];
+function isCrypto(s){return CRYPTO.includes(s);}
+function cryptoInst(sym){try{const c=S.crypto.instruments;return c[sym+"USDT"]||c[sym]||null;}catch(e){return null;}}
+function cryptoSig(sym){const s=cryptoInst(sym||"ETH");return (s&&s.verdict&&s.verdict.signal)||null;}
 
 /* glosario: términos de trading con una explicación llana al pasar el cursor.
    Mantiene la palabra (el trader la necesita) y la hace entendible para cualquiera. */
@@ -650,13 +653,13 @@ function renderStakes(){
   const body=document.getElementById("stakesBody");let p=S.plan;const es=LANG==="es";
   // ETH: el brief sale del plan cripto (se rehace cada dia, finde incluido), no del plan de futuros,
   // que el finde se queda en el del viernes (calendario, titulares y "para ti hoy" viejos)
-  if(FOCUS==="ETH"){const c=S.crypto;if(!c||c.__err){el.hidden=true;return;}
-    const cc=c.cryptoContext||{},rw=c.riskWindow,e=(c.instruments||{}).ETHUSDT||(c.instruments||{}).ETH||{};
+  if(isCrypto(FOCUS)){const c=S.crypto;if(!c||c.__err){el.hidden=true;return;}
+    const cc=c.cryptoContext||{},rw=c.riskWindow,e=cryptoInst(FOCUS)||{};
     const hm=t=>{try{return new Date(t).toLocaleTimeString(es?"es-MX":"en-US",{hour:"2-digit",minute:"2-digit",timeZone:"America/Chicago"});}catch(x){return"";}};
     const rwNote=rw&&rw.why?{es:`${hm(rw.from)}-${hm(rw.to)} CT: ${rw.why.es||""}`,en:`${hm(rw.from)}-${hm(rw.to)} CT: ${rw.why.en||rw.why.es||""}`}:null;
     p={newsRisk:{level:cc.risk,note:cc.note},calendarContext:rwNote?{note:rwNote}:{},
        macroContext:{drivers:cc.drivers||[],crossAsset:cc.deriv?{note:cc.deriv}:null},
-       dayThesis:{ETH:e.context&&typeof e.context==="object"&&(e.context.es||e.context.en)?e.context:null},personal:c.personal||{}};}
+       dayThesis:{[FOCUS]:e.context&&typeof e.context==="object"&&(e.context.es||e.context.en)?e.context:null},personal:c.personal||{}};}
   if(!p||p.__err){el.hidden=true;return;}
   const noteTxt=o=>{if(!o)return"";const n=o.note||o.notes;return (n&&(n[LANG]||n.es||n.en))||"";};
   const nr=p.newsRisk||{},mc=p.macroContext||{},cc=p.calendarContext||{};
@@ -693,7 +696,7 @@ function renderStakes(){
     (pnote?`<div class="sline">${pnote}</div>`:"")+(cap?`<div class="sline" style="margin-top:7px;color:var(--muted)">${cap}</div>`:"")+`</div>`;
   body.innerHTML=h;
   // plan de futuros de otro dia (finde, feriado): avisar en vez de pasarlo por el de hoy
-  let stale="";if(FOCUS!=="ETH"&&p.date){const today=new Date().toLocaleDateString("en-CA",{timeZone:"America/Chicago"});if(String(p.date)<today)stale=(es?" · plan del ":" · plan from ")+p.date;}
+  let stale="";if(!isCrypto(FOCUS)&&p.date){const today=new Date().toLocaleDateString("en-CA",{timeZone:"America/Chicago"});if(String(p.date)<today)stale=(es?" · plan del ":" · plan from ")+p.date;}
   const meta=document.getElementById("stakesMeta");if(meta)meta.textContent=(es?"antes de operar":"before you trade")+stale;
 }
 function renderFocus(){
@@ -702,7 +705,7 @@ function renderFocus(){
   const eb=document.getElementById("eyebrow"),dec=document.getElementById("decision"),vo=document.getElementById("voice"),
     dr=document.getElementById("decrip"),as=document.getElementById("aside");
   const hl=document.getElementById("healthline");
-  if(FOCUS==="ETH"){return renderCryptoFocus();}
+  if(isCrypto(FOCUS)){return renderCryptoFocus(FOCUS);}
   if(!d){
     const err=p&&p.__err;
     eb.innerHTML=`<b>${FOCUS}</b> · ${LANG==="es"?"sin plan en vivo":"no live plan"}`;
@@ -749,18 +752,20 @@ function renderFocus(){
   as.innerHTML=bits.map(b=>`<div class="asrow">${b}</div>`).join("")||"";
   drawTerrain(d);
 }
-function renderCryptoFocus(){
+function renderCryptoFocus(sym){
   const eb=document.getElementById("eyebrow"),dec=document.getElementById("decision"),vo=document.getElementById("voice"),
     dr=document.getElementById("decrip"),as=document.getElementById("aside");
   document.getElementById("healthline").textContent="";
-  const c=S.crypto;let s=null;try{s=c.instruments.ETHUSDT||c.instruments.ETH;}catch(e){}
-  if(!s){eb.innerHTML="<b>ETH</b> · 24/7";dec.textContent=LANG==="es"?"EN REPOSO":"AT REST";dec.className="decision d-REST";dr.innerHTML="";
+  const s=cryptoInst(sym);
+  if(!s){eb.innerHTML=`<b>${sym}</b> · 24/7`;dec.textContent=LANG==="es"?"EN REPOSO":"AT REST";dec.className="decision d-REST";dr.innerHTML="";
     vo.innerHTML=LANG==="es"?"El plan de cripto se reconstruye al cierre diario UTC (00:15Z). Vuelve tras el cierre.":"The crypto plan rebuilds at the daily UTC close (00:15Z). Check back after the close.";as.innerHTML="";drawTerrain(null);return;}
   const sg=(s.verdict&&s.verdict.signal)||"WAIT";
-  if(lockedNow()){eb.innerHTML="<b>ETH</b> · "+(LANG==="es"?"24/7 · pero estás en bloqueo":"24/7 · but you're locked out");dec.textContent=LANG==="es"?"EN BLOQUEO":"LOCKED OUT";dec.className="decision d-LOCK";}
-  else{eb.innerHTML="<b>ETH</b> · 24/7";dec.textContent=DEC[sg][LANG];dec.className="decision d-"+sg;}
-  dr.innerHTML=`${LANG==="es"?"sesgo":"bias"} ${s.biasSession||s.biasDay||"·"}`;
-  vo.innerHTML=gloss(firstSentence(tr(s.verdict&&s.verdict.reason)||tr(s.context)||""));as.innerHTML="";drawTerrain(s,"ETH");
+  const slot=(S.crypto&&S.crypto.slot)||"";const slotTxt=slot?` · plan ${slot}`+(slot==="ny"?(LANG==="es"?" · sesgo del close":" · close bias"):""):"";
+  if(lockedNow()){eb.innerHTML=`<b>${sym}</b> · `+(LANG==="es"?"24/7 · pero estás en bloqueo":"24/7 · but you're locked out");dec.textContent=LANG==="es"?"EN BLOQUEO":"LOCKED OUT";dec.className="decision d-LOCK";}
+  else{eb.innerHTML=`<b>${sym}</b> · 24/7${slotTxt}`;dec.textContent=DEC[sg][LANG];dec.className="decision d-"+sg;}
+  const cb=(s.biasSession&&s.biasSession!=="NEUTRAL"&&s.biasSession)||s.biasDay||"·";
+  dr.innerHTML=`${LANG==="es"?"sesgo":"bias"} ${cb}${s.conviction?`<br>${LANG==="es"?"convicción":"conviction"} ${tr(s.conviction)}`:""}`;
+  vo.innerHTML=gloss(firstSentence(tr(s.verdict&&s.verdict.reason)||tr(s.context)||""));as.innerHTML="";drawTerrain(s,sym);
 }
 
 /* ACT II — terrain SVG */
@@ -891,7 +896,7 @@ function mergeBars(prev,cur){const a=prev&&!prev.__err?prev:null,b=cur&&!cur.__e
   for(const k of keys){const m=new Map();for(const x of (a.symbols[k]||[]))m.set(x[0],x);for(const x of (b.symbols[k]||[]))m.set(x[0],x);out.symbols[k]=[...m.values()].sort((p,q)=>p[0]-q[0]);}
   return out;}
 // el archivo de Yahoo trae una ventana rodante de ~24h; recortamos a la sesion actual para que "El terreno" resetee en la apertura
-function barsFor(sym){try{const k=sym==="ETH"?"ETHUSDT":sym;const a=S.bars.symbols[k];if(!a||!a.length)return null;
+function barsFor(sym){try{const k=isCrypto(sym)?sym+"USDT":sym;const a=S.bars.symbols[k];if(!a||!a.length)return null;
   const cut=sessOpen(sym),ms=(t)=>t>1e11?t:t*1000,f=a.filter(b=>ms(b[0])>=cut);
   return f.length>1?f:a;}catch(e){return null;}}
 // pulso del mercado: dato crudo en vivo del feed del indicador (feeds.json: feed:<SYM>)
@@ -1028,14 +1033,14 @@ function renderMinds(){
 /* ACT III — confidence (calibration, behavioral-contextual) */
 function renderConf(){
   const el=document.getElementById("conf");const c=S.cal||CAL_SEED;
-  const bh=(c.biasHitPct||CAL_SEED.biasHitPct)[FOCUS==="ETH"?"NQ":FOCUS]||{};
+  const bh=isCrypto(FOCUS)?{}:((c.biasHitPct||CAL_SEED.biasHitPct)[FOCUS]||{});
   const today=WD[new Date().getDay()];
   const blinds=(c.blindSpots||CAL_SEED.blindSpots);
   const hit=blinds.find(b=>b.sym===FOCUS&&String(b.when).includes("weekday="+today));
   let html="";
   if(bh.pct!=null){
     const verb=LANG==="es"?"Mi sesgo en":"My bias on";
-    html+=`<p>${verb} <span class="big">${FOCUS==="ETH"?"NQ":FOCUS}</span> ${LANG==="es"?"acierta":"hits"} <span class="big">${bh.pct}%</span> <span style="color:var(--faint)">(${bh.n} ${LANG==="es"?"días":"days"}, base 50%)</span>.</p>`;
+    html+=`<p>${verb} <span class="big">${FOCUS}</span> ${LANG==="es"?"acierta":"hits"} <span class="big">${bh.pct}%</span> <span style="color:var(--faint)">(${bh.n} ${LANG==="es"?"días":"days"}, base 50%)</span>.</p>`;
   }
   if(hit){html+=`<p class="flag">${LANG==="es"?`Y hoy es ${today.toUpperCase()}: mi edge de zona aquí es ${hit.pct}% en ${hit.n} casos. No me creas las zonas hoy.`:`And today is ${today.toUpperCase()}: my zone edge here is ${hit.pct}% over ${hit.n}. Don't trust my zones today.`}</p>`;}
   // mini chips: strengths/blinds
