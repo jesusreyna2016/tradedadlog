@@ -27,6 +27,7 @@ const CONTRACT = [
   { key: 'plan',      path: 'live/plan-heartbeat.json', label: 'Plan de futuros (pre-asia)', writer: 'lente Contexto (17:20 CT)',   kind: 'daily',  badMin: 3000, dueH: 17.5,  dueTZ: 'CT',  days: [0, 1, 2, 3, 4], market: false },
   { key: 'crypto',    path: 'live/crypto-heartbeat.json', label: 'Plan de cripto',       writer: 'lente Contexto (00:15Z)',         kind: 'daily',  badMin: 3000, dueH: 0.75,  dueTZ: 'UTC', market: false },
   { key: 'news',      path: 'live/news.json',           label: 'Noticias + macro',       writer: 'cc-news/cc-macro -> tos-bus-snapshot', kind: 'live', warnMin: 120, badMin: 360, market: false },
+  { key: 'journal',   path: 'live/journal.json',        label: 'Journal (ejecucion real)', writer: 'journal-server-cron -> SA bus -> tos-bus-snapshot', kind: 'passive', warnMin: 2880, badMin: 7200, market: false },
   { key: 'parity',    path: 'live/parity.json',         label: 'Paridad (Paso 4)',       writer: 'parity.py en pre-asia',           kind: 'daily',  badMin: 3600, dueH: 17.7,  dueTZ: 'CT',  days: [0, 1, 2, 3, 4], market: false },
 ];
 

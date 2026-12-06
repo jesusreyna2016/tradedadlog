@@ -224,6 +224,26 @@ export async function runSnapshot() {
     }
   } catch (e) { out.push({ news: true, error: String(e && e.message || e) }); }
 
+  // ---- 4. Espejo del journal: session-analyst-bus -> trader-os-bus live/journal.json ----
+  // journal-ingest / journal-server-cron escriben el digest de disciplina en el bus del SA,
+  // pero las lentes de Trader OS (update_scorecard, weekly_r, plan_vs_exec) lo buscan en
+  // ESTE bus: llevaba 3 semanas "ausente". Se copia tal cual cuando cambia su updatedAt.
+  try {
+    const src = await ghGet(OWNER, 'session-analyst-bus', 'main', 'live/journal.json', { token });
+    if (src && (src.content || '').trim()) {
+      let srcAt = null;
+      try { srcAt = JSON.parse(src.content).updatedAt || null; } catch { srcAt = null; }
+      const cur = await ghGet(OWNER, REPO, BRANCH, 'live/journal.json', { token });
+      let curAt = null;
+      try { curAt = cur?.content ? JSON.parse(cur.content).updatedAt || null : null; } catch { curAt = null; }
+      if (srcAt && srcAt !== curAt) {
+        out.push(await ghPut(OWNER, REPO, BRANCH, 'live/journal.json', src.content, `tos: journal mirror ${srcAt}`, { token, known: cur }));
+      } else {
+        out.push({ skipped: true, path: 'live/journal.json', guard: srcAt ? 'unchanged' : 'no-updatedAt' });
+      }
+    }
+  } catch (e) { out.push({ journal: true, error: String(e && e.message || e) }); }
+
   // marcador de frescura (lo lee el watchdog unificado mas adelante)
   try { await store.setJSON('meta:lastSnapshot', { at: new Date().toISOString(), wrote: out.filter((w) => !w.skipped).length }); } catch { /* best effort */ }
 
