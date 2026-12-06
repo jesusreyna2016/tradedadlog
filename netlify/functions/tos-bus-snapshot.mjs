@@ -195,17 +195,27 @@ export async function runSnapshot() {
   } catch (e) { out.push({ tvbars: true, error: String(e && e.message || e) }); }
 
   // ---- 3. Puente de noticias -> live/news.json (cc-news + cc-macro) ----
-  // El Tier 2 lo leera como el SA lee market.json.news. Dedupe por los eventos del
-  // calendario (builtAt y macro cambian cada llamada; macro viaja de arrastre como
-  // en el SA). Best-effort: un fallo aqui nunca rompe el espejo de feeds/eventos.
+  // El Tier 2 lo leera como el SA lee market.json.news. Dedupe por calendario +
+  // titulares + earnings, PERO con piso de frescura: macro (fondeo, OI, miedo y
+  // codicia, intermercado) cambia en cada llamada y antes viajaba "de arrastre",
+  // asi que si el calendario semanal de ForexFactory no cambiaba, macro se quedaba
+  // congelado dias (2-dic -> 6-dic). Ahora se reescribe al menos cada NEWS_MAX_AGE.
+  // Best-effort: un fallo aqui nunca rompe el espejo de feeds/eventos.
+  const NEWS_MAX_AGE_MS = 60 * 60 * 1000;
+  const newsFp = (n) => JSON.stringify({ e: n?.events ?? null, h: n?.headlines ?? null, er: n?.earnings ?? null });
   try {
     const [news, macro] = await Promise.all([readHandlerJson(newsHandler), readHandlerJson(macroHandler)]);
     if (news && Array.isArray(news.events)) {
       const cur = await ghGet(OWNER, REPO, BRANCH, 'live/news.json', { token });
-      let prevFp = null;
-      try { prevFp = cur?.content ? JSON.stringify(JSON.parse(cur.content).news?.events ?? null) : null; } catch { prevFp = null; }
-      const fp = JSON.stringify(news.events);
-      if (fp !== prevFp) {
+      let prevFp = null, prevAt = 0;
+      try {
+        const prev = cur?.content ? JSON.parse(cur.content) : null;
+        prevFp = prev ? newsFp(prev.news) : null;
+        prevAt = Date.parse(prev?.builtAt) || 0;
+      } catch { prevFp = null; prevAt = 0; }
+      const changed = newsFp(news) !== prevFp;
+      const stale = Date.now() - prevAt >= NEWS_MAX_AGE_MS;
+      if (changed || (stale && macro)) {
         const body = JSON.stringify({ builtAt: new Date().toISOString(), news, macro: macro || null }, null, 2) + '\n';
         out.push(await ghPut(OWNER, REPO, BRANCH, 'live/news.json', body, `tos: news snapshot`, { token, known: cur }));
       } else {
