@@ -1,5 +1,5 @@
 // Vigilante en vivo de Mi Mesa sobre la API de MyFundedPerps (solo lectura).
-// live-cron lo corre cada minuto y manda avisos push en el momento:
+// live-cron lo corre cada minuto, pero solo pide a MFP cuando toca (ver cadencia en runLive), y manda avisos push:
 //   · entraste SIN PLAN       (no habia un plan abierto en Mi Mesa para ese mercado y lado)
 //   · REVANCHA                (abriste otra antes de que terminara la pausa tras una perdida)
 //   · posicion SIN STOP       (60 s despues de abrir, no hay orden stop que la cierre)
@@ -25,7 +25,7 @@ import { listSubs, sendTo } from './_push.mjs';
 import { latestPrices, trackExcursions, excursionOf } from './_excursion.mjs';
 import { trackPayouts } from './_payouts.mjs';
 import { brakeShadow, brakeConfig } from './_brake.mjs';
-import { hasKey, listAccounts, getAccount, openPositions, workingOrders, closedPositions, hasStop, familyOf, tradingPolicy, lastClosedAt, fillsSince } from './_mfp.mjs';
+import { hasKey, listAccounts, getAccount, openPositions, workingOrders, closedPositions, hasStop, familyOf, tradingPolicy, lastClosedAt, fillsSince, useBudget, budgetStatus } from './_mfp.mjs';
 
 const chicago = (ms) => {
   const p = {};
@@ -105,8 +105,31 @@ export async function notify(msg, tag) {
 
 const shortName = (a) => (a.name || '').replace(/ Challenge$/, '') + ' · ' + (a.account_number || a.id);
 
+// Cadencia contra el limite de MFP (120 GET por hora por key, desde 2026-12-10). Antes: todo, cada minuto
+// (~1000 GET/h con 5 cuentas). Ahora el cron sigue cada minuto, pero solo pide a MFP cuando toca:
+//   · BARRIDO (lista de cuentas + abiertas de cada cuenta activa): cada SWEEP_IN_WINDOW min dentro de tu
+//     horario, cada SWEEP_IDLE fuera; si ya hay algo abierto, cada SWEEP_HOT (las cuentas con posicion
+//     se vigilan aparte).
+//   · CUENTA CALIENTE (la que tiene posicion abierta): cuenta + abiertas + ordenes cada HOT_MIN min.
+//   · politica / inactividad: cada POLICY_MIN por cuenta. Riesgo de cuentas sin posicion: cada RISK_IDLE_MIN.
+// Si la hora ya va por encima del 70 % del presupuesto, todos los intervalos se doblan. El resto del
+// presupuesto (25/h) queda para el Coach, la importacion de Mi Mesa y el journal.
+const SWEEP_IN_WINDOW = 6, SWEEP_IDLE = 15, SWEEP_HOT = 12, HOT_MIN = 4, POLICY_MIN = 180, RISK_IDLE_MIN = 60;
+const LIVE_RESERVE = 25;
+
+const inWindow = (cfg, nowMs) => {
+  const c = chicago(nowMs);
+  return (cfg.windows || []).some((w) => {
+    const m = String(w).match(/(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/);
+    if (!m) return false;
+    const a = +m[1] * 60 + +m[2] - 15, b = +m[3] * 60 + +m[4];   // 15 min antes de abrir ya cuenta
+    return a <= b ? c.min >= a && c.min <= b : c.min >= a || c.min <= b;
+  });
+};
+
 export async function runLive(nowMs = Date.now()) {
   if (!hasKey()) return { skipped: 'sin MFP_API_KEY' };
+  useBudget('live', { reserve: LIVE_RESERVE });
   const store = getStore('live');
   const cfg = (await store.get('config', { type: 'json' }).catch(() => null)) || {};
   const lang = cfg.lang === 'en' ? 'en' : 'es';
@@ -120,151 +143,207 @@ export async function runLive(nowMs = Date.now()) {
   const fundedMaxX = +cfg.fundedMaxSizeX || 0;
   const st = (await store.get('state', { type: 'json' }).catch(() => null)) || { positions: {}, lastLoss: {}, lowWarned: {}, firstRun: true };
   const stops = (await store.get('stops', { type: 'json' }).catch(() => null)) || {};
+  const prevSnap = (await store.get('snapshot', { type: 'json' }).catch(() => null)) || null;
   const log = [];
   const bcfg = await brakeConfig(st, nowMs);   // freno anti-tilt en sombra (_brake.mjs)
   const brakeLog = async (ev) => { try { if (await brakeShadow(ev, nowMs)) log.push('freno sombra ' + ev.rule + ' ' + (ev.name || '')); } catch (e) { log.push('freno: ' + e.message); } };
   // el dia de MFP (limite diario y comisiones del dia) cambia a medianoche de Nueva York
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(nowMs));
-
-  const accounts = await listAccounts();
-  const active = accounts.filter((a) => a.status === 'active');
-  const risk = {}, open = {}, inactivity = {};
-  const seenPos = new Set();
-  const openAll = [];   // posiciones abiertas de todas las cuentas, para muestrear su precio
-  const policyById = {};   // politica de cada cuenta activa (payout_pending para los retiros)
-  // semana (se reinicia con el resumen del domingo) y estado de cada cuenta para ver cuando se pierde
   if (!st.week) st.week = { n: 0, net: 0, fees: 0, noPlan: 0, big: 0, revenge: 0, noStop: 0, lost: 0 };
   if (!st.acctStatus) st.acctStatus = {};
-  for (const a of accounts) {
-    const prev = st.acctStatus[a.id];
-    if (prev === 'active' && a.status === 'failed') {
-      st.lostAt = nowMs; st.week.lost++;
-      if (!st.firstRun) { await notify(M.lost(lang, shortName(a), +cfg.lostPauseH || 0), 'lost-' + a.id); log.push(shortName(a) + ' perdida de cuenta'); }
-    }
-    st.acctStatus[a.id] = a.status;
-  }
+  if (!st.riskAt) st.riskAt = {};
 
-  for (const a of active) {
-    const name = shortName(a);
-    let detail, pos, orders;
-    try { [detail, pos, orders] = await Promise.all([getAccount(a.id), openPositions(a.id), workingOrders(a.id)]); }
-    catch (e) { log.push(a.account_number + ': ' + e.message); continue; }
-    risk[a.id] = detail.risk || null;
+  // ---- ¿que toca pedir a MFP en esta corrida? ----
+  let bud = null;
+  try { bud = await budgetStatus(nowMs); } catch (e) { bud = null; }
+  const stretch = bud && bud.used >= bud.cap * 0.7 ? 2 : 1;
+  const hotIds = [...new Set(Object.values(st.positions || {}).map((k) => k.acct))];
+  const sweepEvery = (hotIds.length ? SWEEP_HOT : inWindow(cfg, nowMs) ? SWEEP_IN_WINDOW : SWEEP_IDLE) * 60e3 * stretch;
+  const sweepDue = !prevSnap || st.firstRun || nowMs - (st.lastSweepAt || 0) >= sweepEvery - 20e3;
+  // cada cuenta caliente cuesta 3 GET; con varias abiertas a la vez se espacia para no pasar de ~45 GET/h en esto
+  const hotEvery = Math.max(HOT_MIN, Math.ceil(hotIds.length * 3 * 60 / 45)) * 60e3 * stretch;
+  const hotDue = !sweepDue && hotIds.length > 0 && nowMs - (st.lastHotAt || 0) >= hotEvery - 20e3;
 
-    // inactividad: dias de la regla de la firma desde tu ultima operacion
-    try {
-      st.polCache ||= {};
-      let cp = st.polCache[a.id];
-      if (!cp || (nowMs - cp.at) > 15 * 60e3) {   // politica e inactividad cambian lento: cachear 15 min en vez de pedir cada minuto
-        const [pol0, lastAt0] = await Promise.all([tradingPolicy(a.id), lastClosedAt(a.id)]);
-        cp = st.polCache[a.id] = { pol: pol0, lastAt: lastAt0, at: nowMs };
-      }
-      const pol = cp.pol, lastAt = cp.lastAt;
-      policyById[a.id] = pol;
-      const rule = (pol.account_rules || []).find((x) => x.id === (a.stage === 'funded' ? 'funded-inactivity' : 'evaluation-inactivity'));
-      const limitDays = rule?.parameters?.days || null;
-      const last = Math.max(lastAt || 0, ...pos.map((p) => p.opened_at || 0), a.created_at || 0);
-      if (limitDays) {
-        const left = Math.floor((last + limitDays * 86400e3 - nowMs) / 86400e3);
-        inactivity[a.id] = { limitDays, lastAt: last, daysLeft: left, payoutPending: !!pol.payout_pending };
-        const key = `${a.id}:inact:${today}`;
-        if (!pos.length && left <= 2 && !st.lowWarned[key]) {
-          st.lowWarned[key] = true;
-          if (!st.firstRun) { await notify(M.inactive(lang, name, left), 'inact-' + a.id); log.push(name + ' inactividad ' + left); }
+  const risk = { ...((prevSnap && prevSnap.risk) || {}) };
+  const open = { ...((prevSnap && prevSnap.open) || {}) };
+  const inactivity = { ...((prevSnap && prevSnap.inactivity) || {}) };
+  const seenPos = new Set();
+  const polled = new Set();   // cuentas cuyas posiciones se pidieron en esta corrida
+  const openAll = [];
+  const policyById = {};
+  // cuentas para el snapshot: las del barrido, o las previas con lo nuevo de las cuentas calientes
+  let accounts = null;
+  let mode = 'espera';
+
+  if (sweepDue || hotDue) {
+    let targets = [];   // [{ a, needDetail }]
+    if (sweepDue) {
+      mode = 'barrido';
+      try { accounts = await listAccounts(); }
+      catch (e) { log.push('lista de cuentas: ' + e.message); accounts = null; }
+      if (accounts) {
+        st.lastSweepAt = nowMs;
+        for (const a of accounts) {
+          const prev = st.acctStatus[a.id];
+          if (prev === 'active' && a.status === 'failed') {
+            st.lostAt = nowMs; st.week.lost++;
+            if (!st.firstRun) { await notify(M.lost(lang, shortName(a), +cfg.lostPauseH || 0), 'lost-' + a.id); log.push(shortName(a) + ' perdida de cuenta'); }
+          }
+          st.acctStatus[a.id] = a.status;
+          if (a.status !== 'active') { delete open[a.id]; delete risk[a.id]; }
         }
+        targets = accounts.filter((a) => a.status === 'active').map((a) => ({ a }));
       }
-    } catch (e) { log.push(a.account_number + ' politica: ' + e.message); }
-    open[a.id] = pos.map((p) => ({ id: p.id, symbol: p.symbol, side: p.side, size: p.size, entry: p.entry_price, openedAt: p.opened_at, stop: hasStop(p, orders) }));
+    } else {
+      mode = 'caliente';
+      st.lastHotAt = nowMs;
+      for (const id of hotIds) {
+        try {
+          const d = await getAccount(id);
+          const prev = st.acctStatus[id];
+          if (prev === 'active' && d.status === 'failed') {
+            st.lostAt = nowMs; st.week.lost++;
+            if (!st.firstRun) { await notify(M.lost(lang, shortName(d), +cfg.lostPauseH || 0), 'lost-' + id); log.push(shortName(d) + ' perdida de cuenta'); }
+          }
+          st.acctStatus[id] = d.status;
+          (st.hotAcct ||= {})[id] = d;
+          if (d.status === 'active') targets.push({ a: d, detail: d });
+          else { polled.add(id); delete open[id]; }
+        } catch (e) { log.push(id + ': ' + e.message); }
+      }
+    }
 
-    openAll.push(...pos);
-    for (const p of pos) {
-      seenPos.add(p.id);
-      const fam = familyOf(p.symbol);
-      const stopNow = hasStop(p, orders);
-      if (stopNow) stops[p.id] = true;
-      let k = st.positions[p.id];
-      if (!k) {
-        k = st.positions[p.id] = { acct: a.id, name, fam, side: p.side, openedAt: p.opened_at, stopWarned: false };
-        // posicion nueva: ¿habia plan? ¿es revancha?
-        if (!st.firstRun && nowMs - p.opened_at < 30 * 60e3) {
-          const sinceLoss = st.lastLoss[a.id] ? p.opened_at - st.lastLoss[a.id] : Infinity;
-          if (sinceLoss >= 0 && sinceLoss < cooldown) { st.week.revenge++; await notify(M.revenge(lang, name, fam, Math.round(sinceLoss / 60e3)), 'rev-' + p.id); log.push(name + ' revancha'); }
-          if (sinceLoss >= 0 && sinceLoss < bcfg.pauseMin * 60e3) await brakeLog({ rule: 'R1', acct: a.id, name, posId: p.id, fam, side: p.side, size: p.size, detail: `${Math.round(sinceLoss / 1000)} s tras la perdida (pausa ${bcfg.pauseMin} min)` });
-          const dn = st.dayNet && st.dayNet[a.id];
-          if (dn && dn.date === today && dn.net <= -bcfg.dayStopUsd) await brakeLog({ rule: 'DAY_STOP', acct: a.id, name, posId: p.id, fam, side: p.side, size: p.size, detail: `neto del dia ${dn.net.toFixed(0)} <= -${bcfg.dayStopUsd}` });
-          if (lostPause && st.lostAt && p.opened_at - st.lostAt < lostPause && p.opened_at > st.lostAt) { await notify(M.afterLost(lang, name, fam, +cfg.lostPauseH), 'afterlost-' + p.id); log.push(name + ' tras perder cuenta'); }
-          const plan = plans.find((x) => x.fam === fam && x.side === p.side && x.status !== 'cancelada' && (!x.acct || x.acct === a.id || x.acct === a.account_number) &&
-            p.opened_at >= x.ts - 3 * 60e3 && p.opened_at <= x.ts + matchWin);
-          if (!plan) { st.week.noPlan++; await notify(M.noPlan(lang, name, fam, p.side, chicago(p.opened_at).hm), 'noplan-' + p.id); log.push(name + ' sin plan ' + fam); }
-          // tamaño: cuanto mueve la posicion contra el tamaño de la cuenta
-          const notional = Math.abs((+p.size || 0) * (+p.entry_price || 0));
-          const x = a.starting_balance ? notional / a.starting_balance : 0;
-          const capX = a.stage === 'funded' && fundedMaxX > 0 ? fundedMaxX : maxSizeX;
-          if (capX > 0 && x > capX) {
-            st.week.big++;
-            const room = detail.risk?.max_drawdown_room;
-            const move = room != null && notional ? +(room / notional * 100).toFixed(2) : null;
-            await notify(M.bigSize(lang, name, fam, x.toFixed(1), move), 'size-' + p.id); log.push(name + ' muy grande ' + x.toFixed(1) + 'x');
-            await brakeLog({ rule: 'SIZE', acct: a.id, name, posId: p.id, fam, side: p.side, size: p.size, detail: `${x.toFixed(1)}x la cuenta (tope ${capX}x)` });
+    for (const t of targets) {
+      const a = t.a;
+      const name = shortName(a);
+      let pos;
+      try { pos = await openPositions(a.id); } catch (e) { log.push(a.account_number + ': ' + e.message); continue; }
+      polled.add(a.id);
+      let orders = [];
+      let detail = t.detail || null;
+      const wasHot = hotIds.includes(a.id);
+      try {
+        if (pos.length) orders = await workingOrders(a.id);
+        // riesgo: el de la lista si lo trae; si no, se pide cuando hay posicion o cada RISK_IDLE_MIN
+        if (!detail && a.risk) detail = a;
+        if (!detail && (pos.length || wasHot || nowMs - (st.riskAt[a.id] || 0) >= RISK_IDLE_MIN * 60e3)) detail = await getAccount(a.id);
+      } catch (e) { log.push(a.account_number + ' detalle: ' + e.message); }
+      if (detail) { risk[a.id] = detail.risk || null; st.riskAt[a.id] = nowMs; }
+
+      // inactividad: dias de la regla de la firma desde tu ultima operacion (cambia lento: cada POLICY_MIN)
+      try {
+        st.polCache ||= {};
+        let cp = st.polCache[a.id];
+        if (!cp || (nowMs - cp.at) > POLICY_MIN * 60e3) {
+          const [pol0, lastAt0] = await Promise.all([tradingPolicy(a.id), lastClosedAt(a.id)]);
+          cp = st.polCache[a.id] = { pol: pol0, lastAt: lastAt0, at: nowMs };
+        }
+        const pol = cp.pol, lastAt = cp.lastAt;
+        policyById[a.id] = pol;
+        const rule = (pol.account_rules || []).find((x) => x.id === (a.stage === 'funded' ? 'funded-inactivity' : 'evaluation-inactivity'));
+        const limitDays = rule?.parameters?.days || null;
+        const last = Math.max(lastAt || 0, ...pos.map((p) => p.opened_at || 0), a.created_at || 0);
+        if (limitDays) {
+          const left = Math.floor((last + limitDays * 86400e3 - nowMs) / 86400e3);
+          inactivity[a.id] = { limitDays, lastAt: last, daysLeft: left, payoutPending: !!pol.payout_pending };
+          const key = `${a.id}:inact:${today}`;
+          if (!pos.length && left <= 2 && !st.lowWarned[key]) {
+            st.lowWarned[key] = true;
+            if (!st.firstRun) { await notify(M.inactive(lang, name, left), 'inact-' + a.id); log.push(name + ' inactividad ' + left); }
           }
         }
-      }
-      if (!stopNow && !k.brakeNoStop && !st.firstRun && nowMs - p.opened_at > bcfg.noStopSec * 1e3) {
-        k.brakeNoStop = true;
-        await brakeLog({ rule: 'NO_STOP', acct: a.id, name, posId: p.id, fam, side: p.side, size: p.size, detail: `${Math.round((nowMs - p.opened_at) / 1000)} s sin stop` });
-      }
-      if (!stopNow && !k.stopWarned && nowMs - p.opened_at > 60e3) {
-        k.stopWarned = true;
-        st.week.noStop++;
-        if (!st.firstRun) { await notify(M.noStop(lang, name, fam, detail.risk?.max_drawdown_room), 'nostop-' + p.id); log.push(name + ' sin stop ' + fam); }
-      }
-    }
+      } catch (e) { log.push(a.account_number + ' politica: ' + e.message); }
+      open[a.id] = pos.map((p) => ({ id: p.id, symbol: p.symbol, side: p.side, size: p.size, entry: p.entry_price, openedAt: p.opened_at, stop: hasStop(p, orders) }));
 
-    // poco margen: avisa una vez por dia y por tipo
-    const r = detail.risk || {};
-    for (const [kind, room] of [['daily', r.daily_loss_room], ['max', r.max_drawdown_room]]) {
-      const key = `${a.id}:${kind}:${today}`;
-      if (room != null && room < riskPerTrade && !st.lowWarned[key]) {
-        st.lowWarned[key] = true;
-        if (!st.firstRun) { await notify(M.low(lang, name, kind, room), `low-${kind}-${a.id}`); log.push(name + ' poco margen ' + kind); }
-      }
-    }
-  }
-
-  // posiciones que se cerraron desde la ultima corrida: ¿fue perdida?
-  const closedIds = Object.keys(st.positions).filter((id) => !seenPos.has(id));
-  const byAcct = {};
-  closedIds.forEach((id) => { (byAcct[st.positions[id].acct] = byAcct[st.positions[id].acct] || []).push(id); });
-  for (const [acct, ids] of Object.entries(byAcct)) {
-    let closed = [];
-    try { closed = await closedPositions(acct, { since: nowMs - 6 * 3600e3, maxPages: 1 }); } catch (e) { log.push('cerradas: ' + e.message); continue; }
-    for (const id of ids) {
-      const k = st.positions[id];
-      const c = closed.find((x) => x.id === id);
-      if (c) {
-        const net = (+c.realized_pnl || 0) - (+c.fees || 0) + (+c.funding || 0);
-        // comisiones del dia (hora de Chicago)
-        if (!st.fees || st.fees.date !== today) st.fees = { date: today, total: 0, warned: false };
-        st.fees.total += +c.fees || 0;
-        st.week.n++; st.week.net += net; st.week.fees += +c.fees || 0;
-        st.dayNet ||= {};
-        if (!st.dayNet[acct] || st.dayNet[acct].date !== today) st.dayNet[acct] = { date: today, net: 0 };
-        st.dayNet[acct].net += net;
-        if (net < 0) {
-          st.lastLoss[acct] = c.closed_at;
-          if (nowMs - c.closed_at < 30 * 60e3) { await notify(M.loss(lang, k.name, k.fam, net, chicago(c.closed_at + cooldown).hm), 'loss-' + acct); log.push(k.name + ' perdida'); }
+      openAll.push(...pos);
+      for (const p of pos) {
+        seenPos.add(p.id);
+        const fam = familyOf(p.symbol);
+        const stopNow = hasStop(p, orders);
+        if (stopNow) stops[p.id] = true;
+        let k = st.positions[p.id];
+        if (!k) {
+          k = st.positions[p.id] = { acct: a.id, name, fam, side: p.side, openedAt: p.opened_at, stopWarned: false };
+          // posicion nueva: ¿habia plan? ¿es revancha? (con la cadencia nueva se puede ver hasta un barrido tarde)
+          if (!st.firstRun && nowMs - p.opened_at < 30 * 60e3) {
+            const sinceLoss = st.lastLoss[a.id] ? p.opened_at - st.lastLoss[a.id] : Infinity;
+            if (sinceLoss >= 0 && sinceLoss < cooldown) { st.week.revenge++; await notify(M.revenge(lang, name, fam, Math.round(sinceLoss / 60e3)), 'rev-' + p.id); log.push(name + ' revancha'); }
+            if (sinceLoss >= 0 && sinceLoss < bcfg.pauseMin * 60e3) await brakeLog({ rule: 'R1', acct: a.id, name, posId: p.id, fam, side: p.side, size: p.size, detail: `${Math.round(sinceLoss / 1000)} s tras la perdida (pausa ${bcfg.pauseMin} min)` });
+            const dn = st.dayNet && st.dayNet[a.id];
+            if (dn && dn.date === today && dn.net <= -bcfg.dayStopUsd) await brakeLog({ rule: 'DAY_STOP', acct: a.id, name, posId: p.id, fam, side: p.side, size: p.size, detail: `neto del dia ${dn.net.toFixed(0)} <= -${bcfg.dayStopUsd}` });
+            if (lostPause && st.lostAt && p.opened_at - st.lostAt < lostPause && p.opened_at > st.lostAt) { await notify(M.afterLost(lang, name, fam, +cfg.lostPauseH), 'afterlost-' + p.id); log.push(name + ' tras perder cuenta'); }
+            const plan = plans.find((x) => x.fam === fam && x.side === p.side && x.status !== 'cancelada' && (!x.acct || x.acct === a.id || x.acct === a.account_number) &&
+              p.opened_at >= x.ts - 3 * 60e3 && p.opened_at <= x.ts + matchWin);
+            if (!plan) { st.week.noPlan++; await notify(M.noPlan(lang, name, fam, p.side, chicago(p.opened_at).hm), 'noplan-' + p.id); log.push(name + ' sin plan ' + fam); }
+            // tamaño: cuanto mueve la posicion contra el tamaño de la cuenta
+            const notional = Math.abs((+p.size || 0) * (+p.entry_price || 0));
+            const x = a.starting_balance ? notional / a.starting_balance : 0;
+            const capX = a.stage === 'funded' && fundedMaxX > 0 ? fundedMaxX : maxSizeX;
+            if (capX > 0 && x > capX) {
+              st.week.big++;
+              const room = (detail && detail.risk)?.max_drawdown_room;
+              const move = room != null && notional ? +(room / notional * 100).toFixed(2) : null;
+              await notify(M.bigSize(lang, name, fam, x.toFixed(1), move), 'size-' + p.id); log.push(name + ' muy grande ' + x.toFixed(1) + 'x');
+              await brakeLog({ rule: 'SIZE', acct: a.id, name, posId: p.id, fam, side: p.side, size: p.size, detail: `${x.toFixed(1)}x la cuenta (tope ${capX}x)` });
+            }
+          }
+        }
+        if (!stopNow && !k.brakeNoStop && !st.firstRun && nowMs - p.opened_at > bcfg.noStopSec * 1e3) {
+          k.brakeNoStop = true;
+          await brakeLog({ rule: 'NO_STOP', acct: a.id, name, posId: p.id, fam, side: p.side, size: p.size, detail: `${Math.round((nowMs - p.opened_at) / 1000)} s sin stop` });
+        }
+        if (!stopNow && !k.stopWarned && nowMs - p.opened_at > 60e3) {
+          k.stopWarned = true;
+          st.week.noStop++;
+          if (!st.firstRun) { await notify(M.noStop(lang, name, fam, (detail && detail.risk)?.max_drawdown_room ?? risk[a.id]?.max_drawdown_room), 'nostop-' + p.id); log.push(name + ' sin stop ' + fam); }
         }
       }
-      delete st.positions[id];
+
+      // poco margen: avisa una vez por dia y por tipo (solo con riesgo fresco)
+      const r = (detail && detail.risk) || {};
+      for (const [kind, room] of [['daily', r.daily_loss_room], ['max', r.max_drawdown_room]]) {
+        const key = `${a.id}:${kind}:${today}`;
+        if (room != null && room < riskPerTrade && !st.lowWarned[key]) {
+          st.lowWarned[key] = true;
+          if (!st.firstRun) { await notify(M.low(lang, name, kind, room), `low-${kind}-${a.id}`); log.push(name + ' poco margen ' + kind); }
+        }
+      }
+    }
+
+    // posiciones que se cerraron desde la ultima vez (solo de cuentas pedidas en esta corrida): ¿fue perdida?
+    const closedIds = Object.keys(st.positions).filter((id) => polled.has(st.positions[id].acct) && !seenPos.has(id));
+    const byAcct = {};
+    closedIds.forEach((id) => { (byAcct[st.positions[id].acct] = byAcct[st.positions[id].acct] || []).push(id); });
+    for (const [acct, ids] of Object.entries(byAcct)) {
+      let closed = [];
+      try { closed = await closedPositions(acct, { since: nowMs - 6 * 3600e3, maxPages: 1 }); } catch (e) { log.push('cerradas: ' + e.message); continue; }
+      for (const id of ids) {
+        const k = st.positions[id];
+        const c = closed.find((x) => x.id === id);
+        if (c) {
+          const net = (+c.realized_pnl || 0) - (+c.fees || 0) + (+c.funding || 0);
+          if (!st.fees || st.fees.date !== today) st.fees = { date: today, total: 0, warned: false };
+          st.fees.total += +c.fees || 0;
+          st.week.n++; st.week.net += net; st.week.fees += +c.fees || 0;
+          st.dayNet ||= {};
+          if (!st.dayNet[acct] || st.dayNet[acct].date !== today) st.dayNet[acct] = { date: today, net: 0 };
+          st.dayNet[acct].net += net;
+          if (net < 0) {
+            st.lastLoss[acct] = c.closed_at;
+            if (nowMs - c.closed_at < 30 * 60e3) { await notify(M.loss(lang, k.name, k.fam, net, chicago(c.closed_at + cooldown).hm), 'loss-' + acct); log.push(k.name + ' perdida'); }
+          }
+        }
+        delete st.positions[id];
+      }
+    }
+
+    if (feeDayCap > 0 && st.fees?.date === today && st.fees.total >= feeDayCap && !st.fees.warned) {
+      st.fees.warned = true;
+      await notify(M.fees(lang, st.fees.total, feeDayCap), 'fees-' + today); log.push('comisiones ' + st.fees.total.toFixed(0));
     }
   }
 
-  if (feeDayCap > 0 && st.fees?.date === today && st.fees.total >= feeDayCap && !st.fees.warned) {
-    st.fees.warned = true;
-    await notify(M.fees(lang, st.fees.total, feeDayCap), 'fees-' + today); log.push('comisiones ' + st.fees.total.toFixed(0));
-  }
-
-  // fin del horario: una vez en el minuto en que termina cada ventana
+  // fin del horario: una vez en el minuto en que termina cada ventana (no pide nada a MFP)
   const c = chicago(nowMs);
   const anyOpen = Object.values(open).some((l) => l.length);
   for (const w of cfg.windows || []) {
@@ -298,17 +377,25 @@ export async function runLive(nowMs = Date.now()) {
     st.week = { n: 0, net: 0, fees: 0, noPlan: 0, big: 0, revenge: 0, noStop: 0, lost: 0 };
   }
 
+  if (mode === 'espera') {
+    // sin pedir nada a MFP: solo se guardan las marcas de horario/resumen si cambiaron
+    if (log.length) await store.setJSON('state', st);
+    return { ok: true, mode, log };
+  }
+
   // limpieza de marcas viejas
   for (const k of Object.keys(st.lowWarned)) if (!k.includes(today)) delete st.lowWarned[k];
   st.firstRun = false;
-  // retiros de las fondeadas (la API no los lista: se deducen del saldo)
-  try {
-    const paid = await trackPayouts(st, accounts, policyById, nowMs);
-    for (const p of paid) log.push(`retiro ${p.number} ${p.amount}`);
-  } catch (e) { log.push('retiros: ' + e.message); }
+  // retiros de las fondeadas (la API no los lista: se deducen del saldo); solo en barridos
+  if (accounts) {
+    try {
+      const paid = await trackPayouts(st, accounts, policyById, nowMs);
+      for (const p of paid) log.push(`retiro ${p.number} ${p.amount}`);
+    } catch (e) { log.push('retiros: ' + e.message); }
+  }
   await store.setJSON('state', st);
   await store.setJSON('stops', stops);
-  // recorrido del precio de lo que esta abierto (mejor y peor precio, una muestra por minuto)
+  // recorrido del precio de lo que esta abierto (mejor y peor precio, una muestra por corrida)
   if (openAll.length) {
     try {
       const exc = (await store.get('excursion', { type: 'json' }).catch(() => null)) || {};
@@ -316,22 +403,76 @@ export async function runLive(nowMs = Date.now()) {
       await store.setJSON('excursion', exc);
     } catch (e) { log.push('recorrido: ' + e.message); }
   }
+  const snapAcct = (a) => ({ id: a.id, number: a.account_number, name: a.name, stage: a.stage, status: a.status, startingBalance: a.starting_balance, balance: a.balance, createdAt: Math.round(a.created_at) });
+  let snapAccounts;
+  if (accounts) snapAccounts = accounts.map(snapAcct);
+  else {
+    const fresh = Object.fromEntries(hotIds.filter((id) => st.hotAcct && st.hotAcct[id]).map((id) => [id, snapAcct(st.hotAcct[id])]));
+    snapAccounts = ((prevSnap && prevSnap.accounts) || []).map((a) => fresh[a.id] || a);
+  }
+  if (st.hotAcct) for (const id of Object.keys(st.hotAcct)) if (!hotIds.includes(id)) delete st.hotAcct[id];
+  let budNow = null;
+  try { budNow = await budgetStatus(); } catch (e) { budNow = null; }
   await store.setJSON('snapshot', {
     updatedAt: nowMs,
-    accounts: accounts.map((a) => ({ id: a.id, number: a.account_number, name: a.name, stage: a.stage, status: a.status, startingBalance: a.starting_balance, balance: a.balance, createdAt: Math.round(a.created_at) })),
-    risk, open, inactivity, payouts: st.payouts || [], week: st.week, lastWeek: st.lastWeek || null, lostAt: st.lostAt || null
+    mode, sweptAt: st.lastSweepAt || null,
+    accounts: snapAccounts,
+    risk, open, inactivity, payouts: st.payouts || [], week: st.week, lastWeek: st.lastWeek || null, lostAt: st.lostAt || null,
+    mfpBudget: budNow
   });
-  return { ok: true, active: active.length, log };
+  return { ok: true, mode, active: snapAccounts.filter((a) => a.status === 'active').length, budget: budNow && { used: budNow.used, cap: budNow.cap }, log };
+}
+
+// Cache de la importacion de Mi Mesa (limite MFP: 120 GET/h por key). La app pide cerradas y ejecuciones
+// cada minuto mientras esta abierta; sin cache eran 10+ GET por minuto. Ahora, por cuenta, se guarda lo pedido
+// y solo se vuelve a pedir a MFP si cambio el saldo de la cuenta en el snapshot del vigilante (cerrar un trade
+// lo mueve), si la cache tiene mas de 3 h, o si piden mas atras de lo que la cache cubre.
+const IMPORT_TTL = 3 * 3600e3;
+async function importCache() {
+  const store = getStore('live');
+  const cache = (await store.get('import-cache', { type: 'json' }).catch(() => null)) || {};
+  const snap = (await store.get('snapshot', { type: 'json' }).catch(() => null)) || {};
+  const bal = Object.fromEntries((snap.accounts || []).map((a) => [a.id, a.balance]));
+  const sig = (id) => (bal[id] != null ? String(bal[id]) : null);
+  const now = Date.now();
+  const hit = (kind, id, since) => {
+    const c = cache[kind + ':' + id];
+    return c && c.since <= since && c.sig != null && c.sig === sig(id) && now - c.at < IMPORT_TTL ? c : null;
+  };
+  const put = (kind, id, since, items) => { cache[kind + ':' + id] = { since, sig: sig(id), at: now, items }; };
+  const save = async () => {
+    for (const k of Object.keys(cache)) if (now - cache[k].at > 2 * IMPORT_TTL) delete cache[k];
+    try { await store.setJSON('import-cache', cache); } catch (e) { /* de mejor esfuerzo */ }
+  };
+  return { hit, put, save };
+}
+const after = (list, since, field) => list.filter((x) => (x[field] || 0) > since);
+async function cachedFills(ic, id, since, maxPages) {
+  const c = ic.hit('fills', id, since);
+  if (c) return after(c.items, since, 'settled_at');
+  const list = await fillsSince(id, { since, maxPages });
+  ic.put('fills', id, since, list);
+  return list;
+}
+async function cachedClosed(ic, id, since, maxPages) {
+  const c = ic.hit('closed', id, since);
+  if (c) return after(c.items, since, 'closed_at');
+  const list = await closedPositions(id, { since, maxPages });
+  ic.put('closed', id, since, list);
+  return list;
 }
 
 // Ejecuciones para el analisis de Mi Mesa (campos minimos)
 export async function fillsForImport(acctIds, since) {
+  const ic = await importCache();
   const out = [];
-  for (const id of acctIds) {
-    const list = await fillsSince(id, { since, maxPages: since ? 3 : 15 });
-    for (const f of list) out.push({ account_id: f.account_id, symbol: f.symbol, side: f.side, type: f.type, role: f.liquidity_role || null, reduce_only: !!f.reduce_only,
-      fee: +f.fee || 0, notional: +f.notional || 0, size: +f.size || 0, fill_price: +f.fill_price || 0, expected_price: f.expected_price != null ? +f.expected_price : null, at: f.settled_at });
-  }
+  try {
+    for (const id of acctIds) {
+      const list = await cachedFills(ic, id, since, since ? 3 : 15);
+      for (const f of list) out.push({ account_id: f.account_id, symbol: f.symbol, side: f.side, type: f.type, role: f.liquidity_role || null, reduce_only: !!f.reduce_only,
+        fee: +f.fee || 0, notional: +f.notional || 0, size: +f.size || 0, fill_price: +f.fill_price || 0, expected_price: f.expected_price != null ? +f.expected_price : null, at: f.settled_at });
+    }
+  } finally { await ic.save(); }
   return out;
 }
 
@@ -340,24 +481,29 @@ export async function closedForImport(acctIds, since) {
   const store = getStore('live');
   const stops = (await store.get('stops', { type: 'json' }).catch(() => null)) || {};
   const exc = (await store.get('excursion', { type: 'json' }).catch(() => null)) || {};
+  const ic = await importCache();
   const out = [];
-  for (const id of acctIds) {
-    const list = await closedPositions(id, { since, maxPages: since ? 3 : 20 });
-    // stop y objetivo de cada posicion, sacados de sus ejecuciones:
-    //   entrada con stop/objetivo pegado (attached_*), o el stop/objetivo que la cerro (trigger_price)
-    let fills = [];
-    try { fills = await fillsSince(id, { since: since ? since - 86400e3 : 0, maxPages: since ? 4 : 25 }); } catch (e) { fills = []; }
-    const bySym = {};
-    fills.forEach((f) => (bySym[f.symbol] = bySym[f.symbol] || []).push(f));
-    for (const p of list) {
-      const F = (bySym[p.symbol] || []).filter((f) => f.settled_at >= p.opened_at - 1000 && f.settled_at <= (p.closed_at || p.opened_at) + 1000);
-      const entryF = F.filter((f) => !f.reduce_only);
-      const exitF = F.filter((f) => f.reduce_only);
-      const sl = entryF.map((f) => +f.attached_stop_loss_price).find((v) => v > 0) || exitF.filter((f) => /^stop/.test(f.type || '') || f.bracket_role === 'stop_loss').map((f) => +f.trigger_price).find((v) => v > 0) || null;
-      const tp = entryF.map((f) => +f.attached_take_profit_price).find((v) => v > 0) || exitF.filter((f) => /^take/.test(f.type || '') || f.bracket_role === 'take_profit').map((f) => +f.trigger_price).find((v) => v > 0) || null;
-      const market = entryF.some((f) => f.type === 'market') ? 'market' : entryF.some((f) => f.type === 'limit') ? 'limit' : null;
-      out.push({ ...p, had_stop: stops[p.id] || sl || p.close_reason === 'stop_loss' ? true : undefined, stop_price: sl, tp_price: tp, entry_type: market, ...(excursionOf(p, exc[p.id]) || {}) });
+  try {
+    for (const id of acctIds) {
+      const list = await cachedClosed(ic, id, since, since ? 3 : 20);
+      // stop y objetivo de cada posicion, sacados de sus ejecuciones:
+      //   entrada con stop/objetivo pegado (attached_*), o el stop/objetivo que la cerro (trigger_price)
+      let fills = [];
+      if (list.length) {
+        try { fills = await cachedFills(ic, id, since ? since - 86400e3 : 0, since ? 4 : 25); } catch (e) { fills = []; }
+      }
+      const bySym = {};
+      fills.forEach((f) => (bySym[f.symbol] = bySym[f.symbol] || []).push(f));
+      for (const p of list) {
+        const F = (bySym[p.symbol] || []).filter((f) => f.settled_at >= p.opened_at - 1000 && f.settled_at <= (p.closed_at || p.opened_at) + 1000);
+        const entryF = F.filter((f) => !f.reduce_only);
+        const exitF = F.filter((f) => f.reduce_only);
+        const sl = entryF.map((f) => +f.attached_stop_loss_price).find((v) => v > 0) || exitF.filter((f) => /^stop/.test(f.type || '') || f.bracket_role === 'stop_loss').map((f) => +f.trigger_price).find((v) => v > 0) || null;
+        const tp = entryF.map((f) => +f.attached_take_profit_price).find((v) => v > 0) || exitF.filter((f) => /^take/.test(f.type || '') || f.bracket_role === 'take_profit').map((f) => +f.trigger_price).find((v) => v > 0) || null;
+        const market = entryF.some((f) => f.type === 'market') ? 'market' : entryF.some((f) => f.type === 'limit') ? 'limit' : null;
+        out.push({ ...p, had_stop: stops[p.id] || sl || p.close_reason === 'stop_loss' ? true : undefined, stop_price: sl, tp_price: tp, entry_type: market, ...(excursionOf(p, exc[p.id]) || {}) });
+      }
     }
-  }
+  } finally { await ic.save(); }
   return out;
 }

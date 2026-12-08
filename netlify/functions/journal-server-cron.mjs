@@ -7,7 +7,7 @@
 // que ya mando Mi Mesa (writeJournalDigest), y Mi Mesa si los pisa cuando se abre.
 import { getStore } from '@netlify/blobs';
 import { writeJournalDigest, touchJournalChecked } from './journal-ingest.mjs';
-import { hasKey, listAccounts, closedPositions } from './_mfp.mjs';
+import { hasKey, listAccounts, closedPositions, useBudget } from './_mfp.mjs';
 
 export const config = { schedule: '40 4 * * *' };   // 04:40 UTC = 22:40 / 23:40 Chicago, tras el cierre de NY
 
@@ -54,6 +54,7 @@ export async function runJournalServer(nowMs = Date.now()) {
   if (!hasKey()) return { ok: false, skipped: 'sin MFP_API_KEY' };
   const cfg = (await getStore('live').get('config', { type: 'json' }).catch(() => null)) || {};
   const since = nowMs - DAYS * 86400e3;
+  useBudget('journal');
   const accounts = (await listAccounts()).filter((a) => a.status === 'active' || (+a.updated_at || 0) > since);
   const all = [], errs = [];
   for (const a of accounts) {
