@@ -8,7 +8,7 @@
 import { getStore } from '@netlify/blobs';
 import { ownerFromToken } from './_push.mjs';
 import { closedForImport, fillsForImport, notify } from './_live.mjs';
-import { hasKey } from './_mfp.mjs';
+import { hasKey, useBudget } from './_mfp.mjs';
 import { writeJournalDigest } from './journal-ingest.mjs';
 
 const cors = {
@@ -27,6 +27,7 @@ export default async (req) => {
   const url = new URL(req.url);
   const action = url.searchParams.get('action');
   const store = getStore('live');
+  useBudget('api', { reserve: 5 });   // importacion desde Mi Mesa: comparte los 120 GET/h de MFP
 
   try {
     if (req.method === 'GET' && action === 'snapshot') {

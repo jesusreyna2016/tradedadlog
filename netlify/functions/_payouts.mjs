@@ -6,7 +6,7 @@
 // con un descuadre de otro tipo. Lo que se registra es lo DESCONTADO de la cuenta (antes del reparto).
 import { closedPositions } from './_mfp.mjs';
 
-const CHECK_MS = 60 * 60e3;          // repaso normal: una vez por hora por cuenta
+const CHECK_MS = 12 * 3600e3;        // repaso normal: cada 12 h por cuenta (limite de 120 GET/h de MFP)
 const PENDING_WINDOW = 7 * 86400e3;  // el retiro tiene que llegar hasta 7 dias despues de verlo pedido
 const MIN_USD = 25;
 const KEEP_MS = 120 * 86400e3;
@@ -29,8 +29,25 @@ export async function trackPayouts(st, accounts, policyById, nowMs, closedFn = c
     if (pending) s.pendingAt = nowMs;
     s.wasPending = pending;
     if (!flipped && nowMs - s.checkedAt < CHECK_MS) continue;
+    // incremental: la primera vez se suman TODAS las cerradas; despues solo las nuevas desde la ultima vista
+    // (antes eran hasta 30 paginas por cuenta cada hora)
+    // estado de la version anterior (sin suma guardada): se siembra con lo ya medido, sin pedir 30 paginas
+    if (s.seenTo == null && s.withdrawn != null) {
+      s.net = r2(s.withdrawn + (+a.balance || 0) - (+a.starting_balance || 0));
+      s.seenTo = nowMs; s.seenIds = []; s.checkedAt = nowMs;
+      continue;
+    }
     let w;
-    try { w = withdrawnOf(a, await closedFn(a.id, { since: 0, maxPages: 30 })); } catch (e) { continue; }
+    try {
+      const fresh0 = s.seenTo == null;
+      const list = await closedFn(a.id, fresh0 ? { since: 0, maxPages: 30 } : { since: s.seenTo, maxPages: 3 });
+      const add = list.filter((p) => !(s.seenIds || []).includes(p.id));
+      s.net = r2((fresh0 ? 0 : (s.net || 0)) + add.reduce((t, p) => t + (+p.realized_pnl || 0) - (+p.fees || 0) + (+p.funding || 0), 0));
+      const top = Math.max(s.seenTo || 0, ...list.map((p) => p.closed_at || 0));
+      s.seenIds = list.filter((p) => (p.closed_at || 0) === top).map((p) => p.id);
+      s.seenTo = top;
+      w = Math.max(0, r2((+a.starting_balance || 0) + s.net - (+a.balance || 0)));
+    } catch (e) { continue; }
     s.checkedAt = nowMs;
     if (s.withdrawn == null) { s.withdrawn = w; continue; }   // primera vez: punto de partida, sin evento
     const diff = r2(w - s.withdrawn);

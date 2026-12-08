@@ -13,7 +13,7 @@
 // duplica: compone el estado estructurado del cerebro y es el sustrato de la review.
 import { getStore } from '@netlify/blobs';
 import { ghGet, ghPut } from './_gh-bus.mjs';
-import { hasKey, listAccounts, openPositions, workingOrders, closedPositions, hasStop, familyOf } from './_mfp.mjs';
+import { hasKey, listAccounts, openPositions, workingOrders, closedPositions, hasStop, familyOf, useBudget } from './_mfp.mjs';
 
 const OWNER = 'jesusreyna2016';
 const REPO = 'trader-os-bus';
@@ -94,6 +94,7 @@ export async function runCoach() {
 
   const since = tradingDayStartMs();
   const now = Date.now();
+  useBudget('coach', { reserve: 5 });   // limite MFP: 120 GET/h por key, compartido con el vigilante
 
   // prev: se lee aqui arriba para arrastrar la racha Y para auto-sanar una cuenta
   // que falle esta corrida (ver mas abajo).
@@ -107,7 +108,16 @@ export async function runCoach() {
   const openRows = [];
   const failedAccts = [];
   let accounts = [];
-  try { accounts = await listAccounts(); } catch (e) { return { ok: false, error: 'mfp: ' + e.message }; }
+  // El vigilante (live-cron) ya guarda la lista de cuentas en el snapshot del store 'live': si es reciente
+  // se usa esa y no se gasta un GET (limite de MFP: 120/h por key).
+  let liveSnap = null;
+  try { liveSnap = await getStore('live').get('snapshot', { type: 'json' }); } catch { liveSnap = null; }
+  const snapFresh = !!(liveSnap && liveSnap.updatedAt && (now - liveSnap.updatedAt) < 20 * 60e3);
+  if (snapFresh && Array.isArray(liveSnap.accounts) && liveSnap.accounts.length) {
+    accounts = liveSnap.accounts.map((a) => ({ id: a.id, name: a.name, status: a.status, account_number: a.number, balance: a.balance }));
+  } else {
+    try { accounts = await listAccounts(); } catch (e) { return { ok: false, error: 'mfp: ' + e.message }; }
+  }
   const totalAccounts = accounts.length;
   // Solo escanear lo que importa hoy. listAccounts devuelve TODAS las cuentas no
   // archivadas (status active|passed|failed|closed) y pueden ser cientos de retos
@@ -129,21 +139,26 @@ export async function runCoach() {
   // y asi el barrido del Coach no suma GET sobre el limite por key en el minuto que se solapa con live-cron.
   // Solo los trades CERRADOS van a MFP. Si el snapshot falta o esta rancio (>5 min), se cae a MFP como antes.
   let snapOpen = null;
-  try {
-    const s = await getStore('live').get('snapshot', { type: 'json' });
-    if (s && s.updatedAt && (now - s.updatedAt) < 5 * 60e3) snapOpen = s.open || {};
-  } catch { snapOpen = null; }
-
+  if (snapFresh) snapOpen = liveSnap.open || {};
+  // cerradas de hoy por cuenta, en cache: solo se vuelven a pedir si el saldo de la cuenta cambio
+  // (cerrar un trade mueve el saldo) o si la cache es de otro dia / tiene mas de 2 h.
+  const ccache = (await getStore('live').get('coach-closed', { type: 'json' }).catch(() => null)) || {};
+  const sigOf = (a) => (a.balance != null ? String(a.balance) : null);
   const fetchAcct = async (a) => {
     let lastErr;
+    const c = ccache[a.id];
+    const sig = sigOf(a);
+    const cacheOk = c && c.since === since && sig != null && c.sig === sig && (now - c.at) < 2 * 3600e3;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        const closed = await closedPositions(a.id, { since, maxPages: 5 });
+        const closed = cacheOk ? c.closed : await closedPositions(a.id, { since, maxPages: 5 });
+        if (!cacheOk) ccache[a.id] = { since, sig, at: now, closed };
         if (snapOpen) return [closed, snapOpen[a.id] || [], null];   // abiertas del snapshot (ya con stop)
         const [open, orders] = await Promise.all([openPositions(a.id), workingOrders(a.id)]);
         return [closed, open, orders];
       } catch (e) {
         lastErr = e;
+        if (e && e.budget) break;   // sin presupuesto MFP: reintentar no sirve, se usa lo previo
         if (attempt < 2) { const w = e.retryAfter ? Math.min(e.retryAfter * 1000, 5000) : 400 * (attempt + 1); await new Promise((r) => setTimeout(r, w)); }
       }
     }
@@ -176,6 +191,9 @@ export async function runCoach() {
       });
     }
   }
+
+  for (const id of Object.keys(ccache)) if (ccache[id].since !== since) delete ccache[id];
+  try { await getStore('live').setJSON('coach-closed', ccache); } catch { /* cache de mejor esfuerzo */ }
 
   // auto-sanado: por cada cuenta que fallo esta corrida, conserva sus trades/posiciones
   // del trader.json previo (del MISMO dia). Los cerrados son inmutables; se les limpian
