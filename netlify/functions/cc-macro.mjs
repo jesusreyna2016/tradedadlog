@@ -9,8 +9,11 @@
 //   flows       -> calendario de flujos: OpEx mensual / triple witching, vencimiento VIX,
 //                  fin de mes y de trimestre.
 //   crypto      -> contexto de ETH/BTC para la rutina crypto-weekend: funding, OI, long/short
-//                  (OKX), DVOL (Deribit), gap del CME, ETH/BTC, Fear & Greed.
-// Fuentes publicas sin clave (Yahoo chart API, CFTC Socrata, OKX, Deribit, alternative.me).
+//                  (OKX), DVOL (Deribit), gap del CME, ETH/BTC, Fear & Greed, liquidaciones (OKX),
+//                  prima de Coinbase, flujos de los ETF spot (DefiLlama) y vencimientos de
+//                  opciones de Deribit (OI, put/call, max pain).
+// Fuentes publicas sin clave (Yahoo chart API, CFTC Socrata, OKX, Deribit, alternative.me,
+// Coinbase Exchange, DefiLlama).
 // Cache en Netlify Blobs.
 import { getStore } from '@netlify/blobs';
 import newsHandler from './cc-news.mjs';
@@ -184,12 +187,128 @@ function lastCmeClose(now){
   return d.toISOString().slice(0, 10);
 }
 
+// liquidaciones de los perps de OKX (la API publica solo da las ultimas; se pagina hacia atras
+// hasta cubrir 24 h o 12 paginas). side "sell" = se liquido un largo.
+const CT_VAL = { ETH: 0.1, BTC: 0.01 };
+async function okxLiqs(ccy){
+  const now = Date.now(), base = 'https://www.okx.com/api/v5/public/liquidation-orders?instType=SWAP&state=filled&limit=100&uly=' + ccy + '-USDT';
+  const rows = [];
+  let after = null;
+  for(let page = 0; page < 12; page++){
+    const j = await getJson(base + (after ? '&after=' + after : ''));
+    const d = j?.data?.[0]?.details || [];
+    if(!d.length) break;
+    rows.push(...d);
+    after = d[d.length - 1].ts;
+    if(+after < now - 24 * 3600e3) break;
+  }
+  const sum = (h) => {
+    let longs = 0, shorts = 0;
+    for(const x of rows){
+      if(+x.ts < now - h * 3600e3) continue;
+      const usd = +x.sz * CT_VAL[ccy] * +x.bkPx;
+      if(x.side === 'sell') longs += usd; else shorts += usd;
+    }
+    return { longsUsd: Math.round(longs), shortsUsd: Math.round(shorts) };
+  };
+  const oldest = rows.length ? +rows[rows.length - 1].ts : now;
+  const h24 = sum(24), h4 = sum(4), h1 = sum(1);
+  const tot = h24.longsUsd + h24.shortsUsd;
+  return {
+    windowH: r2((now - oldest) / 3600e3, 1),   // < 24 = la API no dio mas: las cifras de 24 h cubren solo esto
+    h1, h4, h24,
+    // quien pago: > 0.65 largos liquidados = barrida de largos (suele marcar mínimos locales), < 0.35 = de cortos
+    longShare24h: tot ? r2(h24.longsUsd / tot) : null
+  };
+}
+
+// prima de Coinbase: spot de Coinbase (USD, flujo de EE.UU.) contra OKX (USDT, flujo offshore).
+// Positiva y creciente = compra de EE.UU.; negativa = venta de EE.UU. Incluye el desvio del USDT.
+async function cbPremium(ccy){
+  const [cb, ok] = await Promise.all([
+    getJson('https://api.exchange.coinbase.com/products/' + ccy + '-USD/candles?granularity=3600'),
+    getJson('https://www.okx.com/api/v5/market/candles?instId=' + ccy + '-USDT&bar=1H&limit=48')
+  ]);
+  const okMap = new Map((ok?.data || []).map((x) => [Math.floor(+x[0] / 1000), +x[4]]));
+  const pts = (cb || []).map((x) => { const o = okMap.get(x[0]); return o ? (x[4] / o - 1) * 100 : null; }).filter((x) => x != null);
+  // Coinbase y OKX: el mas reciente primero
+  if(!pts.length) return null;
+  const avg = (a) => a.reduce((s, x) => s + x, 0) / a.length;
+  return { nowPct: r2(pts[0], 3), avg24hPct: r2(avg(pts.slice(0, 24)), 3), avgPrev24hPct: pts.length > 30 ? r2(avg(pts.slice(24, 48)), 3) : null };
+}
+
+// flujos de los ETF spot de EE.UU. (DefiLlama, dia de trading de EE.UU.; llega con un dia de retraso)
+async function etfFlows(){
+  const rows = await getJson('https://etfs.llama.fi/flows');
+  const out = {};
+  for(const [key, id] of [['btc', 'bitcoin'], ['eth', 'ethereum']]){
+    const s = rows.filter((x) => x.gecko_id === id).sort((a, b) => a.day < b.day ? 1 : -1);
+    if(!s.length) continue;
+    const m = (x) => Math.round(x.total_flow_usd / 1e6);
+    let streak = 0;
+    const sg = Math.sign(s[0].total_flow_usd);
+    for(const x of s){ if(sg && Math.sign(x.total_flow_usd) === sg) streak++; else break; }
+    out[key] = {
+      lastDay: s[0].day.slice(0, 10), lastM: m(s[0]),
+      sum5dM: s.slice(0, 5).reduce((a, x) => a + m(x), 0),
+      streak: sg ? streak * sg : 0           // +3 = tres dias seguidos de entradas, -2 = dos de salidas
+    };
+  }
+  return out;
+}
+
+// vencimientos de opciones de Deribit (08:00 UTC): los 2 proximos y el mayor de los 35 dias
+const MON = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 };
+async function deribitExpiries(ccy){
+  const j = await getJson('https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=' + ccy + '&kind=option');
+  const now = Date.now(), by = new Map();
+  let und = null;
+  for(const x of j?.result || []){
+    const m = /^[A-Z]+-(\d{1,2})([A-Z]{3})(\d{2})-(\d+)-([CP])$/.exec(x.instrument_name);
+    if(!m || !(x.open_interest > 0)) continue;
+    const t = Date.UTC(2000 + +m[3], MON[m[2]], +m[1], 8);
+    if(t < now) continue;
+    und = und || x.underlying_price || x.estimated_delivery_price;
+    if(!by.has(t)) by.set(t, []);
+    by.get(t).push({ k: +m[4], cp: m[5], oi: x.open_interest });
+  }
+  const sum = (t) => {
+    const L = by.get(t);
+    const calls = L.filter((x) => x.cp === 'C').reduce((a, x) => a + x.oi, 0);
+    const puts = L.filter((x) => x.cp === 'P').reduce((a, x) => a + x.oi, 0);
+    // max pain: precio de vencimiento que deja el menor valor intrinseco total a los compradores
+    const ks = [...new Set(L.map((x) => x.k))].sort((a, b) => a - b);
+    let best = null, bestV = Infinity;
+    for(const S of ks){
+      const v = L.reduce((a, x) => a + x.oi * (x.cp === 'C' ? Math.max(S - x.k, 0) : Math.max(x.k - S, 0)), 0);
+      if(v < bestV){ bestV = v; best = S; }
+    }
+    return {
+      date: new Date(t).toISOString().slice(0, 10), hoursTo: r2((t - now) / 3600e3, 1),
+      oiUsdM: und ? Math.round((calls + puts) * und / 1e6) : null,
+      putCall: calls ? r2(puts / calls) : null,
+      maxPain: best, maxPainDistPct: und && best ? r2((best / und - 1) * 100) : null
+    };
+  };
+  const ts = [...by.keys()].sort((a, b) => a - b);
+  const next = ts.slice(0, 2).map(sum);
+  const in35 = ts.filter((t) => t - now <= 35 * 864e5).map(sum).sort((a, b) => (b.oiUsdM || 0) - (a.oiUsdM || 0));
+  return { underlying: r2(und), next, biggest35d: in35[0] || null };
+}
+
 async function cryptoBlock(){
   const out = {};
   const now = Date.now();
   await Promise.all([
     okxDeriv('ETH').then((d) => { out.ethDeriv = d; }, (e) => { out.ethDeriv = { error: String(e.message || e) }; }),
     okxDeriv('BTC').then((d) => { out.btcDeriv = d; }, (e) => { out.btcDeriv = { error: String(e.message || e) }; }),
+    okxLiqs('ETH').then((d) => { out.ethLiq = d; }, (e) => { out.ethLiq = { error: String(e.message || e) }; }),
+    okxLiqs('BTC').then((d) => { out.btcLiq = d; }, (e) => { out.btcLiq = { error: String(e.message || e) }; }),
+    cbPremium('ETH').then((d) => { out.ethCbPremium = d; }, (e) => { out.ethCbPremium = { error: String(e.message || e) }; }),
+    cbPremium('BTC').then((d) => { out.btcCbPremium = d; }, (e) => { out.btcCbPremium = { error: String(e.message || e) }; }),
+    etfFlows().then((d) => { out.etfFlows = d; }, (e) => { out.etfFlows = { error: String(e.message || e) }; }),
+    deribitExpiries('ETH').then((d) => { out.ethOptions = d; }, (e) => { out.ethOptions = { error: String(e.message || e) }; }),
+    deribitExpiries('BTC').then((d) => { out.btcOptions = d; }, (e) => { out.btcOptions = { error: String(e.message || e) }; }),
     getJson('https://www.deribit.com/api/v2/public/get_volatility_index_data?currency=ETH&resolution=3600&start_timestamp=' + (now - 26 * 3600e3) + '&end_timestamp=' + now)
       .then((j) => {
         const d = j?.result?.data || [];
