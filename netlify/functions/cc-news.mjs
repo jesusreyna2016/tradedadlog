@@ -95,6 +95,43 @@ async function fetchEarnings(){
   return out;
 }
 
+// Calendario de los proximos dias (Nasdaq, sin clave). ForexFactory solo publica la semana en
+// curso: el viernes y el fin de semana el Session Analyst no veia la semana que entra. Solo
+// datos de EE.UU. que mueven indices / oro / crudo (por nombre: Nasdaq no trae el impacto).
+const AHEAD_DAYS = 9;
+const US_HIGH_RX = /(\bcpi\b|consumer price|\bppi\b|producer price|nonfarm|non-farm|unemployment rate|fomc|fed interest rate|interest rate decision|fed chair|powell|\bgdp\b|\bpce\b|core pce|retail sales|ism manufacturing|ism non-manufacturing|ism services|jolts|initial jobless|jobless claims|michigan|consumer confidence|adp|durable goods|crude oil inventories|\beia\b)/i;
+async function fetchAhead(){
+  const days = [];
+  for(let i = 0; i < AHEAD_DAYS; i++) days.push(etYmd(Date.now() + i * 86400e3));
+  const out = [], seenAhead = new Set();
+  await Promise.all(days.map(async (ymd) => {
+    const r = await fetch('https://api.nasdaq.com/api/calendar/economicevents?date=' + ymd, {
+      headers: { 'user-agent': 'Mozilla/5.0 (TradeDadLog Command Center)', 'accept': 'application/json' }
+    });
+    if(!r.ok) throw new Error('nasdaq econ ' + r.status);
+    const j = await r.json();
+    for(const row of (j && j.data && j.data.rows) || []){
+      if(!/united states/i.test(row.country || '')) continue;
+      const title = String(row.eventName || '').trim();
+      if(!US_HIGH_RX.test(title)) continue;
+      // la columna "gmt" de Nasdaq trae la hora de Nueva York (CPI sale 08:30)
+      const m = /^(\d{1,2}):(\d{2})$/.exec(String(row.gmt || '').trim());
+      const ts = m ? etTs(ymd, +m[1], +m[2]) : etTs(ymd, 8, 30);
+      if(ts < Date.now() - 3600e3) continue;
+      // una fila por dato (Nasdaq repite CPI, CPI Index, CPI s.a...): fuera las variantes "Index"
+      if(/\bindex\b/i.test(title) && !/michigan|ism/i.test(title)) continue;
+      const key = title.toLowerCase() + ts;
+      if(seenAhead.has(key)) continue;
+      seenAhead.add(key);
+      const clean = (x) => { const v = String(x ?? '').replace(/&nbsp;/g, '').trim(); return v || null; };
+      out.push({ title, currency: 'USD', impact: /speaks|speech|testifies/i.test(title) ? 'medium' : 'high', ts, date: ymd, tags: OIL_RX.test(title) ? ['oil'] : [],
+        forecast: clean(row.consensus), previous: clean(row.previous), timeKnown: !!m });
+    }
+  }));
+  out.sort((a, b) => a.ts - b.ts);
+  return out.slice(0, 60);
+}
+
 // Titulares de las ultimas 24 h: lo que el grafico no ve (guerra, Trump/aranceles, Fed,
 // earnings, crudo). Se etiquetan por tema para que el Session Analyst los pese.
 const HEADLINE_FEEDS = [
@@ -199,10 +236,11 @@ export default async () => {
 
   // 2) refrescar del feed
   // cada fuente cae por separado: si una falla se conserva lo ultimo que haya de ella
-  const [ffRes, earnRes, headlines] = await Promise.all([
+  const [ffRes, earnRes, headlines, aheadRes] = await Promise.all([
     fetchFF().then((e) => ({ ok: true, e }), (err) => ({ ok: false, err })),
     fetchEarnings().then((e) => ({ ok: true, e }), () => ({ ok: false })),
-    fetchHeadlines().catch(() => [])
+    fetchHeadlines().catch(() => []),
+    fetchAhead().then((e) => ({ ok: true, e }), () => ({ ok: false }))
   ]);
   if(!ffRes.ok && cached){
     // 3) si el calendario falla, devuelve lo ultimo que haya (aunque este viejo)
@@ -214,6 +252,10 @@ export default async () => {
     events: ffRes.ok ? ffRes.e : [],
     earnings: earnRes.ok ? earnRes.e : ((cached && cached.earnings) || []),
     earningsSource: 'nasdaq',
+    // proximos 9 dias, datos USD de alto impacto de Nasdaq; tras el ultimo dia que cubre ForexFactory
+    // es la unica fuente (la semana que entra, visto el viernes)
+    eventsAhead: aheadRes.ok ? aheadRes.e : ((cached && cached.eventsAhead) || []),
+    eventsAheadSource: 'nasdaq',
     headlines: headlines.length ? headlines : ((cached && cached.headlines) || [])
   };
   if(!ffRes.ok){

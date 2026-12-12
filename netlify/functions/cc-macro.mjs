@@ -22,7 +22,12 @@ const IM_TTL = 10 * 60 * 1000;
 const COT_TTL = 12 * 3600 * 1000;
 const UA = { 'user-agent': 'Mozilla/5.0 (TradeDadLog Command Center)', accept: 'application/json' };
 
-const IM = { DXY: 'DX-Y.NYB', US10Y: '^TNX', ZN: 'ZN=F', VIX: '^VIX', VIX9D: '^VIX9D', VIX3M: '^VIX3M', BTC: 'BTC-USD' };
+const IM = { DXY: 'DX-Y.NYB', US10Y: '^TNX', ZN: 'ZN=F', VIX: '^VIX', VIX9D: '^VIX9D', VIX3M: '^VIX3M', BTC: 'BTC-USD',
+  // 2026-12-12: futuro del bono a 2 años (precio: sube = tipos cortos bajan, lo que mueve la Fed),
+  // amplitud (RSP igual peso contra SPY, IWM) y semis (SMH). 2YY=F (rendimiento) viene roto en Yahoo.
+  ZT: 'ZT=F', SPY: 'SPY', RSP: 'RSP', IWM: 'IWM', SMH: 'SMH' };
+// megacaps que mueven el NQ: quien lidera o frena el dia
+const LEADERS = { NVDA: 'NVDA', MSFT: 'MSFT', AAPL: 'AAPL', AMZN: 'AMZN', META: 'META', GOOGL: 'GOOGL', AVGO: 'AVGO', TSLA: 'TSLA' };
 const REACT = { NQ: 'NQ=F', ES: 'ES=F', GC: 'GC=F', ZN: 'ZN=F' };
 const COT_CODES = { NQ: '209742', ES: '13874A', YM: '124603', GC: '088691', CL: '067651' };
 
@@ -41,7 +46,7 @@ async function chart(sym, interval, range){
 
 async function intermarket(){
   const out = {};
-  await Promise.all(Object.entries(IM).map(async ([k, sym]) => {
+  await Promise.all(Object.entries({ ...IM, ...LEADERS }).map(async ([k, sym]) => {
     try {
       const { meta, bars } = await chart(sym, '1d', '10d');
       const last = meta.regularMarketPrice ?? bars[bars.length - 1].c;
@@ -68,6 +73,19 @@ async function intermarket(){
     vix9dOverVix: v9 ? r2(v9 / v, 3) : null,
     vixOverVix3m: r2(v / v3, 3),
     state: v / v3 >= 1 ? 'backwardation' : (v9 && v9 / v > 1.05 ? 'short-term-stress' : 'contango')
+  } : null;
+  // amplitud: el S&P igual peso contra el ponderado. RSP peor que SPY = suben pocas (megacaps)
+  const sp = out.SPY?.chgPct, rs = out.RSP?.chgPct;
+  out.breadth = (sp != null && rs != null) ? {
+    rspMinusSpy: r2(rs - sp), iwmChgPct: out.IWM?.chgPct ?? null,
+    state: rs - sp <= -0.4 ? 'narrow' : rs - sp >= 0.4 ? 'broad' : 'normal'
+  } : null;
+  const L = Object.keys(LEADERS).map((k) => [k, out[k]?.chgPct]).filter((x) => x[1] != null);
+  for(const k of Object.keys(LEADERS)) delete out[k];
+  out.leaders = L.length ? {
+    up: L.filter((x) => x[1] > 0).length, down: L.filter((x) => x[1] < 0).length,
+    best: L.sort((a, b) => b[1] - a[1])[0], worst: L[L.length - 1],
+    list: Object.fromEntries(L)
   } : null;
   return out;
 }
