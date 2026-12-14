@@ -64,14 +64,18 @@ function rank(s) { return { ok: 0, off: 0, warn: 1, bad: 2 }[s] ?? 0; }
 
 export default async function handler() {
   const now = new Date();
-  const today = new Date(now.getTime() - 6 * 3600 * 1000).toISOString().slice(0, 10); // dia CT
+  // tos-bus-bars names its files by UTC day, not CT
+  const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const today = utcDay(now.getTime());
   const closed = futuresClosed(now);
   const items = [];
   const issues = [];
 
   for (const c of CONTRACT) {
     const path = c.path.replace('__TODAY__', today);
-    const data = await getJSON(`${RAW}/${path}`);
+    let data = await getJSON(`${RAW}/${path}`);
+    // right after 00:00 UTC the new day's file does not exist yet (written at :09)
+    if (!data && path !== c.path) data = await getJSON(`${RAW}/${c.path.replace('__TODAY__', utcDay(now.getTime() - 864e5))}`);
     let status, ageMin = null, at = null, note = '';
 
     if (!data) {
