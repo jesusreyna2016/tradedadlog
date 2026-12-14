@@ -52,6 +52,12 @@ function futuresClosed(now) {
   return false;
 }
 
+// Minutes since futures last reopened (17:00 CT); only meaningful while they are open.
+function minsSinceOpen(now) {
+  const ct = new Date(now.getTime() - 6 * 3600 * 1000);
+  return (ct.getUTCHours() * 60 + ct.getUTCMinutes() - 17 * 60 + 1440) % 1440;
+}
+
 async function getJSON(url) {
   try {
     const r = await fetch(url, { headers: { 'User-Agent': 'tos-health' } });
@@ -149,9 +155,12 @@ export default async function handler() {
       const L = last[sym];
       let st = 'ok', why = '';
       if (!crypto && closed) { st = 'off'; }
+      else if (!L && !crypto && minsSinceOpen(now) < 35) { st = 'ok'; }   // just reopened (Sunday): first bars on their way
       else if (!L) { st = 'warn'; why = 'sin velas'; }
       else {
-        const age = Math.round((now.getTime() - L.t) / 60000) - 5;   // t = apertura de la vela
+        let age = Math.round((now.getTime() - L.t) / 60000) - 5;   // t = apertura de la vela
+        // the daily break / weekend is not missing data: count only from the reopen
+        if (!crypto) age = Math.min(age, minsSinceOpen(now));
         oldest = Math.max(oldest ?? 0, age);
         // el snapshot espeja cada 15 min: hasta ~25 min de edad es normal
         if (age >= 60) { st = 'bad'; why = `sin velas hace ${age >= 120 ? Math.round(age / 60) + 'h' : age + 'm'}`; }
