@@ -15,6 +15,24 @@
 // en el codigo del journal: Jesus la guarda una vez en los ajustes del journal
 // (privados por RLS). CORS abierto porque el POST viene del navegador cross-origin.
 import { busGet, busPut } from './_sa-bus.mjs';
+import { ghGet, ghPut } from './_gh-bus.mjs';
+
+// Copia del mismo live/journal.json en trader-os-bus: las lentes de Trader OS (Contexto pre-asia y weekly,
+// weekly_r.py, plan_vs_exec.py) lo leen ahi, y solo existia en el bus del Session Analyst, asi que el weekly
+// salia "sin datos de ejecucion" (3 semanas seguidas, nov-dic 2026). Best-effort: si falla, la escritura
+// principal ya esta hecha y se devuelve el error en el resultado sin romperla.
+async function mirrorToTos(body, message) {
+  const token = process.env.TOS_BUS_TOKEN;
+  if (!token) return { ok: false, error: 'falta TOS_BUS_TOKEN' };
+  try {
+    const known = await ghGet('jesusreyna2016', 'trader-os-bus', 'main', 'live/journal.json', { token });
+    if (known && known.content === body) return { ok: true, skipped: true };
+    const r = await ghPut('jesusreyna2016', 'trader-os-bus', 'main', 'live/journal.json', body, message, { token, known });
+    return { ok: true, ...r };
+  } catch (e) {
+    return { ok: false, error: String(e && e.message || e) };
+  }
+}
 
 const cors = (origin) => ({
   'access-control-allow-origin': origin || '*',
@@ -154,7 +172,8 @@ export async function writeJournalDigest(byDayIn, source) {
   const body = JSON.stringify(clean, null, 2) + '\n';
   try {
     const r = await busPut('live/journal.json', body, `sa-bus: journal digest ${now}`, { token, known });
-    return { ok: true, status: 200, ...r, days: byDay.length, merged: existing.length > 0, incoming: incoming.length };
+    const tos = await mirrorToTos(body, `tos: journal digest ${now}`);
+    return { ok: true, status: 200, ...r, days: byDay.length, merged: existing.length > 0, incoming: incoming.length, tos };
   } catch (e) {
     return { ok: false, status: 502, error: String(e && e.message || e) };
   }
@@ -172,7 +191,8 @@ export async function touchJournalChecked(note) {
   const next = { ...prev, updatedAt: now, serverCheckedAt: now, serverNote: note || null };
   const body = JSON.stringify(next, null, 2) + '\n';
   const r = await busPut('live/journal.json', body, `sa-bus: journal checked ${now}`, { token, known });
-  return { ok: true, touched: true, ...r };
+  const tos = await mirrorToTos(body, `tos: journal checked ${now}`);
+  return { ok: true, touched: true, ...r, tos };
 }
 
 export default async (req) => {
