@@ -214,6 +214,12 @@
   to = "/.netlify/functions/tos-admin"
   status = 200
 
+# TDL Command · version real (solo el dueño): ajustes, puerta, fichas, pausa, revisiones y trades de MFP
+[[redirects]]
+  from = "/api/command"
+  to = "/.netlify/functions/command"
+  status = 200
+
 # Caching: pages, the service worker and every unhashed file must be revalidated on each load,
 # so a deploy shows up without a hard refresh. Only Vite's hashed /assets/* are immutable.
 [[headers]]
