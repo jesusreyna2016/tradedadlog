@@ -1,0 +1,252 @@
+// TDL Command · API de la version real (solo el dueño, con su sesion de Supabase, igual que /api/live).
+//
+//   GET  /api/command?action=state                -> ajustes, el dia de hoy (puerta, fichas, pausa) y revisiones
+//   GET  /api/command?action=trades&days=31       -> trades cerrados de MFP de los ultimos dias (con cache)
+//   POST /api/command?action=settings  { lang, name, riskUsd, dayLossUsd, maxTrades, pauseMin, autoPause, why }
+//   POST /api/command?action=gate      { checks:[ids], open:true|false }
+//   POST /api/command?action=ficha     { fam, side, entry, stop, target, riskUsd, setup, note }
+//   POST /api/command?action=ficha-del { id }
+//   POST /api/command?action=pause     { start:true, min, reason, lossId } | { end:'done'|'early' }
+//   POST /api/command?action=review    { id, setup, emotion, kept, note }
+//
+// Todo se guarda en Netlify Blobs (store 'command'):
+//   settings      -> ajustes del dueño
+//   day:<fecha>   -> { gate, fichas, pause, pauses } del dia de Chicago
+//   reviews       -> { <tradeId>: { setup, emotion, kept, note, at } }
+//   fichas        -> [ficha] las ultimas 500 de todos los dias (el journal las cruza con los trades)
+//   trades        -> cache incremental de posiciones cerradas por cuenta { at, byAcct:{ id:{ lastAt, items } } }
+//
+// MFP: la key es de solo lectura y comparte 120 GET/h con el vigilante (ver _mfp.mjs). Esta funcion usa el
+// presupuesto 'api', refresca como mucho cada 3 min y solo pide lo nuevo desde el ultimo trade de cada cuenta.
+// Nunca abre, cierra ni cambia nada en MFP.
+import { getStore } from '@netlify/blobs';
+import { ownerFromToken } from './_push.mjs';
+import { hasKey, closedPositions, familyOf, useBudget } from './_mfp.mjs';
+
+const cors = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, POST, OPTIONS',
+  'access-control-allow-headers': 'content-type, authorization',
+  'content-type': 'application/json',
+  'cache-control': 'no-store'
+};
+const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: cors });
+
+const DAY_MS = 86400e3;
+const KEEP_DAYS = 62;            // cuanto historial se guarda en la cache de trades
+const REFRESH_MS = 3 * 60e3;     // como mucho un refresco a MFP cada 3 min
+const MAX_ACCTS = 12;
+
+export const DEFAULT_SETTINGS = { lang: 'es', name: '', riskUsd: 200, dayLossUsd: 500, maxTrades: 5, pauseMin: 15, autoPause: true, why: '' };
+export const GATE_IDS = ['plan', 'zones', 'risk', 'news', 'state'];
+
+// Fecha de Chicago (la hora del dueño) para agrupar el dia
+export const chicagoDate = (ms = Date.now()) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
+
+const num = (v, lo, hi, d) => {
+  const n = +v;
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d;
+};
+const str = (v, max) => String(v == null ? '' : v).slice(0, max);
+const rid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+export function cleanSettings(body, prev = DEFAULT_SETTINGS) {
+  const b = body || {};
+  return {
+    lang: b.lang === 'en' ? 'en' : b.lang === 'es' ? 'es' : prev.lang,
+    name: b.name === undefined ? prev.name : str(b.name, 40),
+    riskUsd: num(b.riskUsd, 1, 100000, prev.riskUsd),
+    dayLossUsd: num(b.dayLossUsd, 1, 1000000, prev.dayLossUsd),
+    maxTrades: Math.round(num(b.maxTrades, 1, 50, prev.maxTrades)),
+    pauseMin: Math.round(num(b.pauseMin, 1, 240, prev.pauseMin)),
+    autoPause: b.autoPause === undefined ? prev.autoPause : !!b.autoPause,
+    why: b.why === undefined ? prev.why : str(b.why, 400)
+  };
+}
+
+export function cleanFicha(b) {
+  const p = (v) => (v === '' || v == null || !Number.isFinite(+v) ? null : +v);
+  const f = {
+    id: rid(), at: Date.now(),
+    fam: str(b.fam, 12).toUpperCase().replace(/[^A-Z0-9]/g, ''),
+    side: b.side === 'short' ? 'short' : 'long',
+    entry: p(b.entry), stop: p(b.stop), target: p(b.target),
+    riskUsd: p(b.riskUsd),
+    setup: str(b.setup, 80), note: str(b.note, 300)
+  };
+  if (!f.fam || f.entry == null || f.stop == null) return null;
+  // el stop tiene que estar del lado que protege
+  if (f.side === 'long' ? f.stop >= f.entry : f.stop <= f.entry) return null;
+  const risk = Math.abs(f.entry - f.stop);
+  f.rr = f.target != null ? +((f.side === 'long' ? f.target - f.entry : f.entry - f.target) / risk).toFixed(2) : null;
+  // en los perps de MFP el P&L es tamaño x puntos, asi que el tamaño que respeta el riesgo es riesgo / distancia al stop
+  f.size = f.riskUsd ? +(f.riskUsd / risk).toFixed(4) : null;
+  return f;
+}
+
+export function cleanReview(b) {
+  const emotions = ['calm', 'focused', 'neutral', 'anxious', 'frustrated'];
+  return {
+    setup: str(b.setup, 80),
+    emotion: emotions.includes(b.emotion) ? b.emotion : '',
+    kept: b.kept === true ? true : b.kept === false ? false : null,
+    note: str(b.note, 500),
+    at: Date.now()
+  };
+}
+
+// Posicion de MFP -> trade del journal (campos minimos, sin nada de la cuenta mas que su nombre)
+export function toTrade(p, acctName) {
+  const net = (+p.realized_pnl || 0) - (+p.fees || 0) + (+p.funding || 0);
+  return {
+    id: String(p.id), acct: p.account_id, acctName: acctName || null,
+    symbol: String(p.symbol || ''), fam: familyOf(p.symbol), side: p.side === 'short' ? 'short' : 'long',
+    size: +p.size || 0, entry: +p.entry_price || null, exit: +p.exit_price || null,
+    openedAt: +p.opened_at || null, closedAt: +p.closed_at || null,
+    net: +net.toFixed(2), fees: +(+p.fees || 0).toFixed(2), reason: p.close_reason || null
+  };
+}
+
+const emptyDay = () => ({ gate: { checks: [], openAt: null }, fichas: [], pause: null, pauses: [] });
+
+async function readJSON(store, key, d) {
+  try { return (await store.get(key, { type: 'json' })) ?? d; } catch (e) { return d; }
+}
+
+async function loadTrades(store, days, now) {
+  const cache = await readJSON(store, 'trades', { at: 0, byAcct: {}, names: {} });
+  const snap = await readJSON(getStore('live'), 'snapshot', null);
+  const accounts = (snap && snap.accounts) || [];
+  const cut = now - KEEP_DAYS * DAY_MS;
+  let note = null;
+  if (hasKey() && accounts.length && now - (cache.at || 0) >= REFRESH_MS) {
+    // activas primero; despues las perdidas mas nuevas (sus trades del mes tambien cuentan)
+    const pick = accounts.filter((a) => a.status === 'active')
+      .concat(accounts.filter((a) => a.status !== 'active').sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)))
+      .slice(0, MAX_ACCTS);
+    useBudget('api', { reserve: 5 });
+    for (const a of pick) {
+      cache.names[a.id] = String(a.name || '').replace(/ Challenge$/, '') + ' · ' + (a.number || a.id);
+      const prev = cache.byAcct[a.id] || { lastAt: 0, items: [] };
+      // una cuenta perdida que ya se leyo despues de perderse no cambia
+      if (a.status !== 'active' && prev.status && prev.status !== 'active') continue;
+      try {
+        const since = Math.max(prev.lastAt || 0, cut);
+        const list = await closedPositions(a.id, { since, maxPages: prev.lastAt ? 2 : 6 });
+        const known = new Set(prev.items.map((t) => t.id));
+        const fresh = list.map((p) => toTrade(p, cache.names[a.id])).filter((t) => !known.has(t.id));
+        const items = prev.items.concat(fresh).filter((t) => (t.closedAt || 0) > cut);
+        cache.byAcct[a.id] = { lastAt: Math.max(prev.lastAt || 0, ...items.map((t) => t.closedAt || 0)), status: a.status, items };
+      } catch (e) {
+        note = e.budget ? 'mfp-budget' : 'mfp-error';
+        if (e.budget) break;   // la hora de MFP va llena: se sigue con lo guardado
+      }
+    }
+    cache.at = now;
+    await store.setJSON('trades', cache);
+  } else if (!hasKey()) note = 'no-key';
+  else if (!accounts.length) note = 'no-accounts';
+
+  const from = now - days * DAY_MS;
+  const trades = Object.values(cache.byAcct).flatMap((x) => x.items)
+    .filter((t) => (t.closedAt || 0) > from)
+    .sort((a, b) => (b.closedAt || 0) - (a.closedAt || 0));
+  return { trades, at: cache.at || null, note };
+}
+
+export default async (req) => {
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  if (!(await ownerFromToken(token))) return json({ error: 'unauthorized' }, 401);
+  const url = new URL(req.url);
+  const action = url.searchParams.get('action');
+  const store = getStore('command');
+  const now = Date.now();
+  const today = chicagoDate(now);
+  const dayKey = 'day:' + today;
+
+  try {
+    if (req.method === 'GET' && action === 'state') {
+      const [settings, day, reviews, live] = await Promise.all([
+        readJSON(store, 'settings', null), readJSON(store, dayKey, null), readJSON(store, 'reviews', {}),
+        readJSON(getStore('live'), 'snapshot', null)
+      ]);
+      return json({
+        today, now,
+        settings: { ...DEFAULT_SETTINGS, ...(settings || {}) },
+        firstRun: !settings,
+        day: day || emptyDay(),
+        reviews,
+        accounts: ((live && live.accounts) || []).map((a) => ({ id: a.id, name: a.name, number: a.number, stage: a.stage, status: a.status, balance: a.balance, startingBalance: a.startingBalance })),
+        accountsAt: (live && live.updatedAt) || null
+      });
+    }
+    if (req.method === 'GET' && action === 'trades') {
+      const days = Math.round(num(url.searchParams.get('days'), 1, KEEP_DAYS, 31));
+      const out = await loadTrades(store, days, now);
+      const from = now - days * DAY_MS;
+      out.fichas = (await readJSON(store, 'fichas', [])).filter((f) => f.at > from);
+      return json(out);
+    }
+    if (req.method !== 'POST') return json({ error: 'action' }, 400);
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object') return json({ error: 'bad body' }, 400);
+
+    if (action === 'settings') {
+      const prev = { ...DEFAULT_SETTINGS, ...(await readJSON(store, 'settings', {})) };
+      const s = cleanSettings(body, prev);
+      await store.setJSON('settings', s);
+      return json({ ok: true, settings: s });
+    }
+    if (action === 'review') {
+      const id = str(body.id, 80);
+      if (!id) return json({ error: 'id' }, 400);
+      const all = await readJSON(store, 'reviews', {});
+      all[id] = cleanReview(body);
+      // se guardan los ultimos ~400
+      const keys = Object.keys(all).sort((a, b) => (all[a].at || 0) - (all[b].at || 0));
+      for (const k of keys.slice(0, Math.max(0, keys.length - 400))) delete all[k];
+      await store.setJSON('reviews', all);
+      return json({ ok: true, review: all[id] });
+    }
+
+    // lo demas vive en el dia de hoy (Chicago)
+    const day = { ...emptyDay(), ...(await readJSON(store, dayKey, {})) };
+    if (action === 'gate') {
+      const checks = (Array.isArray(body.checks) ? body.checks : []).filter((c) => GATE_IDS.includes(c));
+      day.gate = { checks: [...new Set(checks)], openAt: day.gate.openAt };
+      if (body.open === true) {
+        if (day.gate.checks.length < GATE_IDS.length) return json({ error: 'gate-incomplete' }, 400);
+        if (day.pause && day.pause.until > now) return json({ error: 'paused' }, 409);
+        day.gate.openAt = now;
+      }
+      if (body.open === false) day.gate.openAt = null;
+    } else if (action === 'ficha') {
+      const f = cleanFicha(body);
+      if (!f) return json({ error: 'ficha-invalid' }, 400);
+      day.fichas = day.fichas.concat(f).slice(-40);
+      await store.setJSON('fichas', (await readJSON(store, 'fichas', [])).concat(f).slice(-500));
+    } else if (action === 'ficha-del') {
+      day.fichas = day.fichas.filter((f) => f.id !== String(body.id));
+      await store.setJSON('fichas', (await readJSON(store, 'fichas', [])).filter((f) => f.id !== String(body.id)));
+    } else if (action === 'pause') {
+      if (body.start) {
+        const settings = { ...DEFAULT_SETTINGS, ...(await readJSON(store, 'settings', {})) };
+        const min = Math.round(num(body.min, 1, 240, settings.pauseMin));
+        // una perdida ya pausada no vuelve a pausar
+        if (body.lossId && [day.pause, ...day.pauses].some((p) => p && p.lossId === String(body.lossId))) return json({ ok: true, day, skipped: 'already' });
+        day.pause = { startAt: now, until: now + min * 60e3, min, reason: body.reason === 'loss' ? 'loss' : 'manual', lossId: body.lossId ? str(body.lossId, 80) : null };
+      } else if (body.end && day.pause) {
+        day.pauses = day.pauses.concat({ ...day.pause, endAt: now, end: body.end === 'early' ? 'early' : 'done' }).slice(-30);
+        day.pause = null;
+      }
+    } else {
+      return json({ error: 'action' }, 400);
+    }
+    await store.setJSON(dayKey, day);
+    return json({ ok: true, day });
+  } catch (e) {
+    return json({ error: String((e && e.message) || e) }, 502);
+  }
+};

@@ -1,0 +1,88 @@
+/* TDL Command · ajustes propios de la version real (la base visual es command.css, la del demo) */
+.top .wrap{flex-wrap:nowrap}
+.topr{display:flex;align-items:center;gap:8px;margin-left:auto}
+.iconbtn{min-height:40px;padding:8px 10px;display:inline-flex;align-items:center;gap:6px}
+.iconbtn .ic{margin-right:0}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.btn.sm{min-height:36px;padding:6px 12px;font-size:13.5px}
+.btn.danger{color:var(--down)}
+a.btn{text-decoration:none}
+input[type=number],input[type=email]{background:var(--panel2);color:var(--ink);border:1px solid var(--line2);border-radius:9px;padding:10px 12px;font:16px var(--sans);width:100%}
+.err{color:var(--down);font-size:13.5px;margin:0}
+.ok{color:var(--up)}
+.hidden{display:none!important}
+/* inicio */
+.home{display:flex;flex-direction:column;gap:18px;padding-top:4px}
+.greet .avatar{font-size:24px}
+.gate{display:flex;flex-direction:column;gap:2px}
+.gate .check span small{display:block;color:var(--mute);font-size:12.5px}
+.gatefoot{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.opened{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.opened .ic{color:var(--up);width:22px;height:22px}
+.verdictrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.verdict.WAIT,.verdict.NO{background:rgba(214,171,92,.12);color:var(--warn)}
+.verdict.GO{background:rgba(95,184,138,.14);color:var(--up)}
+.verdict.NOGO,.verdict.STOP{background:rgba(217,122,112,.14);color:var(--down)}
+.kv{display:grid;grid-template-columns:minmax(0,110px) minmax(0,1fr);gap:6px 12px;font-size:14.5px;margin:0}
+.kv dt{color:var(--mute);font-size:13px}
+.kv dd{margin:0}
+.zones{display:flex;flex-direction:column;gap:8px}
+.zone{border:1px solid var(--line2);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:4px;font-size:14px}
+.zone .row b{font-family:var(--mono)}
+.sumlist{margin:0;padding-left:18px;color:var(--ink2);font-size:14px;display:flex;flex-direction:column;gap:4px}
+details.more summary{cursor:pointer;color:var(--gold2);font-size:13.5px;min-height:36px;display:flex;align-items:center}
+.alarm{display:flex;gap:10px;align-items:flex-start;background:rgba(214,171,92,.08);border:1px solid rgba(214,171,92,.3);border-radius:10px;padding:10px 12px;font-size:14px;color:var(--ink2)}
+.alarm .ic{color:var(--warn);margin-top:2px}
+.kpis3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.kpis3 div{background:var(--panel2);border-radius:10px;padding:10px 12px}
+.kpis3 span{display:block;font-size:12px;color:var(--mute)}
+.kpis3 b{font:700 20px var(--mono)}
+/* ficha */
+.fform{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.fform .full{grid-column:1/-1}
+.fform label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--mute)}
+.calc{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.calc div{background:var(--panel2);border-radius:10px;padding:8px 10px}
+.calc span{display:block;font-size:11.5px;color:var(--mute)}
+.calc b{font:700 16px var(--mono)}
+.flist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.flist li{display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--panel2);border-radius:10px;padding:8px 10px}
+.flist li .btn{min-height:34px;padding:4px 8px}
+/* journal */
+.jhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:18px 0 6px}
+.jhead h1{margin:0;font:800 clamp(26px,3.6vw,38px)/1.05 var(--display);font-stretch:82%;flex:1}
+.monthnav{display:flex;gap:6px;align-items:center}
+.monthnav b{font:600 14px var(--sans);min-width:130px;text-align:center}
+.jgrid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:18px;margin-top:12px}
+.stats4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.stats4 div{background:var(--panel2);border-radius:10px;padding:10px 12px}
+.stats4 span{display:block;font-size:12px;color:var(--mute)}
+.stats4 b{font:700 18px var(--mono)}
+.trade{cursor:pointer}
+.trade .why .tag .ic{width:12px;height:12px;vertical-align:-2px}
+.detail dl{grid-template-columns:minmax(0,120px) minmax(0,1fr)}
+.yn{display:flex;gap:6px}
+.yn button{flex:1;border:1px solid var(--line2);background:var(--panel2);border-radius:9px;min-height:42px;font-weight:600}
+.yn button[aria-pressed=true]{border-color:var(--gold);background:var(--goldbg);color:var(--gold2)}
+.note{font-size:12.5px;color:var(--mute)}
+/* pausa y respiracion */
+.lockscreen .orb{width:130px;height:130px}
+.lockscreen p{margin:0;color:var(--ink2)}
+.breath .cd{font:700 44px var(--mono)}
+/* ajustes */
+.drawer form{display:flex;flex-direction:column;gap:12px;margin-top:14px}
+.drawer label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--mute)}
+.drawer label.inline{flex-direction:row;align-items:center;gap:10px;color:var(--ink2);font-size:14px}
+.drawer label.inline input{width:20px;height:20px;accent-color:var(--gold)}
+.drawer .sep{border-top:1px solid var(--line);margin:8px 0}
+.state{display:flex;flex-direction:column;align-items:center;gap:14px;padding:80px 0;text-align:center;color:var(--ink2)}
+.toast .row{align-items:center}
+@media(max-width:1000px){.jgrid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:640px){
+  .top .wrap{flex-wrap:wrap}
+  .stats4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .fform,.kpis3{grid-template-columns:minmax(0,1fr)}
+  .kpis3{grid-template-columns:repeat(3,minmax(0,1fr))}
+  main.wrap{padding-bottom:96px}
+}
+@media(max-width:640px){.hide-sm{display:none}}
