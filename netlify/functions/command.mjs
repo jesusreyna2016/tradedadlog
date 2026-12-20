@@ -3,14 +3,16 @@
 //   GET  /api/command?action=state                -> ajustes, el dia de hoy (puerta, fichas, pausa) y revisiones
 //   GET  /api/command?action=trades&days=31       -> trades cerrados de MFP de los ultimos dias (con cache)
 //   POST /api/command?action=settings  { lang, name, riskUsd, dayLossUsd, maxTrades, pauseMin, autoPause, why }
-//   POST /api/command?action=gate      { checks:[ids], open:true|false }
-//   POST /api/command?action=ficha     { fam, side, entry, stop, target, riskUsd, setup, note }
+//   POST /api/command?action=gate      { checks:[ids], open:true|false }  no abre en pausa, cerca de noticias ni en un bloque de familia
+//   POST /api/command?action=ficha     { fam, side, entry, stop, target, riskUsd, setup, note, zone, against }
+//                                      pide R:R de 1.5 o mas y no pasa del maximo de trades del dia
 //   POST /api/command?action=ficha-del { id }
 //   POST /api/command?action=pause     { start:true, min, reason, lossId } | { end:'done'|'early' }
 //   POST /api/command?action=review    { id, setup, emotion, kept, note }
 //   POST /api/command?action=week      { week:'YYYY-MM-DD' (lunes), good, change, rule }   reflexion semanal
 //   POST /api/command?action=estado    { sleep, mood, stake }          check-in de como llegas hoy (1 a 5)
 //   POST /api/command?action=ritual    { done:true }                   ritual de noche hecho
+//   POST /api/command?action=scen      { date, sym, a, b }            a que hora se cumplio cada escenario del plan
 //   POST /api/command?action=buy       { start:true, why } | { end:'cancel'|'buy' }   pausa antes de comprar otra cuenta
 //   GET  /api/command?action=bars&fam=NQ&from=ms&to=ms  -> velas de 5m de futuros (bus del Session Analyst)
 //
@@ -22,6 +24,7 @@
 //   estados       -> { <fecha>: { sleep, mood, stake } } check-in de cada dia (para estado contra resultados)
 //   gatelog       -> { <fecha>: openAt } a que hora se abrio la puerta cada dia (para el costo de no seguirte)
 //   weeks         -> { <lunes>: { good, change, rule, at } } reflexion de la revision semanal
+//   scen          -> { <fecha>:<mercado>: { a, b } } como salieron los escenarios del plan
 //   bars:<dia>    -> velas de 5m de un dia UTC ya cerrado (copia del bus, no cambia)
 //
 // Ademas, cada ficha se copia a los planes del vigilante (store 'live', 'plans', id 'tdlc:<id>') para que el
@@ -105,8 +108,12 @@ export function cleanFicha(b) {
     side: b.side === 'short' ? 'short' : 'long',
     entry: p(b.entry), stop: p(b.stop), target: p(b.target),
     riskUsd: p(b.riskUsd),
-    setup: str(b.setup, 80), note: str(b.note, 300)
+    setup: str(b.setup, 80), note: str(b.note, 300),
+    // zona del plan que usa el trade; sin zona el trade queda como improvisado
+    zone: str(b.zone, 60) || null,
+    against: b.against === true
   };
+  f.improv = !f.zone;
   if (!f.fam || f.entry == null || f.stop == null) return null;
   // el stop tiene que estar del lado que protege
   if (f.side === 'long' ? f.stop >= f.entry : f.stop <= f.entry) return null;
@@ -115,6 +122,21 @@ export function cleanFicha(b) {
   // en los perps de MFP el P&L es tamaño x puntos, asi que el tamaño que respeta el riesgo es riesgo / distancia al stop
   f.size = f.riskUsd ? +(f.riskUsd / risk).toFixed(4) : null;
   return f;
+}
+// La ficha pide un objetivo de al menos 1.5 R
+export const MIN_RR = 1.5;
+
+// Bloques de familia: la puerta no se abre encima de ellos. Un bloque es de familia si su nombre lo dice.
+export const FAMILY_RE = /famil|niñ|nin(o|a)s|hij|kids|child|escuela|school|colegio|esposa|wife|husband|esposo/i;
+const chiMinOf = (ms) => {
+  const p = {};
+  new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hourCycle: 'h23', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date(ms)).forEach((x) => { if (x.type !== 'literal') p[x.type] = x.value; });
+  return +p.hour * 60 + +p.minute;
+};
+const hm2 = (hm) => { const [h, m] = String(hm || '').split(':').map(Number); return h * 60 + (m || 0); };
+export function familyBlock(blocks, now = Date.now()) {
+  const m = chiMinOf(now);
+  return (blocks || []).find((b) => b && FAMILY_RE.test(b.name || '') && (hm2(b.from) <= hm2(b.to) ? m >= hm2(b.from) && m < hm2(b.to) : m >= hm2(b.from) || m < hm2(b.to))) || null;
 }
 
 export function cleanReview(b) {
@@ -246,9 +268,9 @@ export default async (req) => {
 
   try {
     if (req.method === 'GET' && action === 'state') {
-      const [settings, day, reviews, live, weeks] = await Promise.all([
+      const [settings, day, reviews, live, weeks, scen] = await Promise.all([
         readJSON(store, 'settings', null), readJSON(store, dayKey, null), readJSON(store, 'reviews', {}),
-        readJSON(getStore('live'), 'snapshot', null), readJSON(store, 'weeks', {})
+        readJSON(getStore('live'), 'snapshot', null), readJSON(store, 'weeks', {}), readJSON(store, 'scen', {})
       ]);
       const snap = live || {};
       return json({
@@ -258,12 +280,14 @@ export default async (req) => {
         day: day || emptyDay(),
         reviews,
         weeks,
+        scen,
         payouts: snap.payouts || [], lostAt: snap.lostAt || null,
         accounts: (snap.accounts || []).map((a) => ({
           id: a.id, name: a.name, number: a.number, stage: a.stage, status: a.status, balance: a.balance, startingBalance: a.startingBalance,
           // guardian: margen al limite diario y al drawdown que da MFP, dias antes de inactividad y lo abierto
           risk: (snap.risk && snap.risk[a.id]) || null,
           inactivity: (snap.inactivity && snap.inactivity[a.id]) || null,
+          rules: (snap.rules && snap.rules[a.id]) || [], createdAt: a.createdAt || null,
           open: ((snap.open && snap.open[a.id]) || []).map((p) => ({ symbol: p.symbol, fam: familyOf(p.symbol), side: p.side, size: p.size, entry: p.entry, stop: !!p.stop, openedAt: p.openedAt }))
         })),
         accountsAt: snap.updatedAt || null
@@ -330,6 +354,9 @@ export default async (req) => {
         // ForexFactory solo trae la semana en curso; Nasdaq (eventsAhead) cubre los dias que siguen
         const lock = newsLock([...((news && news.events) || []), ...((news && news.eventsAhead) || [])], now);
         if (lock) return json({ error: 'news', lock }, 409);
+        const settingsG = { ...DEFAULT_SETTINGS, ...(await readJSON(store, 'settings', {})) };
+        const fb = familyBlock(settingsG.blocks, now);
+        if (fb) return json({ error: 'family', block: fb }, 409);
         day.gate.openAt = now;
         const log = await readJSON(store, 'gatelog', {});
         if (!log[today]) { log[today] = now; await store.setJSON('gatelog', log); }
@@ -351,9 +378,22 @@ export default async (req) => {
     } else if (action === 'ficha') {
       const f = cleanFicha(body);
       if (!f) return json({ error: 'ficha-invalid' }, 400);
+      if (f.rr == null || f.rr < MIN_RR) return json({ error: 'ficha-rr', rr: f.rr }, 400);
+      const settingsF = { ...DEFAULT_SETTINGS, ...(await readJSON(store, 'settings', {})) };
+      if (day.fichas.length >= settingsF.maxTrades) return json({ error: 'ficha-max' }, 409);
       day.fichas = day.fichas.concat(f).slice(-40);
       await store.setJSON('fichas', (await readJSON(store, 'fichas', [])).concat(f).slice(-500));
       await syncPlans(f, null);
+    } else if (action === 'scen') {
+      // como salieron los escenarios A y B del plan, uno por dia y mercado
+      const k = str(body.date, 10) + ':' + str(body.sym, 12).toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const t = (v) => (v == null ? null : num(v, 0, 9e15, null));
+      const all = await readJSON(store, 'scen', {});
+      all[k] = { date: str(body.date, 10), sym: str(body.sym, 12).toUpperCase(), a: t(body.a), b: t(body.b), at: now };
+      const keys = Object.keys(all).sort();
+      for (const x of keys.slice(0, Math.max(0, keys.length - 200))) delete all[x];
+      await store.setJSON('scen', all);
+      return json({ ok: true, scen: all });
     } else if (action === 'ficha-del') {
       day.fichas = day.fichas.filter((f) => f.id !== String(body.id));
       await store.setJSON('fichas', (await readJSON(store, 'fichas', [])).filter((f) => f.id !== String(body.id)));
