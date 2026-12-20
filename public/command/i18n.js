@@ -144,7 +144,7 @@ export const T = {
     pushFail: 'No pude activar los avisos. Inténtalo otra vez.',
     // v3
     modes: { antes: 'Antes', durante: 'Durante', despues: 'Después' }, modeAuto: 'Auto', modeAutoP: 'cambia solo con tu día', focus: 'Enfoque', customize: 'Personalizar',
-    custT: 'Tarjetas de este modo', custP: 'Elige qué ves en cada momento del día.', custRedo: 'Rehacer el arranque guiado',
+    custT: 'Tarjetas de este modo', custP: 'Elige qué ves en cada momento del día, en qué orden y qué tan ancha va cada tarjeta. Se guarda en tu cuenta.', custRedo: 'Rehacer el arranque guiado',
     cards: { acuerdo: 'Acuerdo del Coach', pulso: 'Pulso del mercado', salud: 'Salud de los datos', contexto: 'Contexto del mercado', puerta: 'La puerta', plan: 'Plan del día', estado: 'Cómo llegas', huella: 'Huella de riesgo', noticias: 'Noticias', zonas: 'Mapa de zonas', sesgo: 'Sesgo', escenarios: 'Escenarios A y B', rutina: 'Tu rutina', reglas: 'Tus reglas', movil: 'En tu teléfono', ficha: 'Ficha del trade', vivo: 'En vivo', guardian: 'Guardián de cuentas', tamano: 'Tamaño que se gana', dia: 'Cómo va el día', tudia: 'Tu día', cierre: 'Resumen al cierre', revdia: 'Revisión del día', racha: 'Racha', setups: 'Setups', pregunta: 'Pregúntale a tu journal', dinero: 'Dinero y cuentas', ritual: 'Ritual de noche', lab: 'Lab' },
     stale: (t) => `Datos de ${t}`, zonesStale: (t) => `Estas zonas son de ${t}; las nuevas aparecen aquí cuando lleguen.`, planStale: (t) => `Este plan es de ${t}. Cuando llegue el plan nuevo, lo verás aquí.`,
     ctx: {
@@ -201,6 +201,14 @@ export const T = {
       group: (best, d, k, net, n) => `${d[0].toUpperCase() + d.slice(1)}, ${best ? 'lo mejor' : 'lo peor'} es ${k}: ${net} en ${n} trades.`
     },
     acNone: 'Todavía no hay una review del Coach con acuerdo.', acFrom: (d) => `De la review del ${d}.`, acOpen: 'Leer la review completa',
+    quotesBy: {
+      antes: ['Hoy basta con seguir tu plan.', 'Esperar tu zona también es operar.', 'El mejor trade puede ser el que no tomas.', 'Si el precio no llega a tu zona, no hay trade.', 'Llegas a ejecutar, no a recuperar.', 'Primero el plan, después el clic.', 'La paciencia es parte de tu ventaja.', 'Tu zona te espera; no tienes que perseguir nada.'],
+      durante: ['Respira antes de cada clic.', 'Tu stop es lo que te deja volver mañana.', 'Un trade a la vez.', 'Si dudas, el tamaño es más chico.', 'El plan manda, no la última vela.', 'Respetar el stop también es ganar.', 'Menos trades, mejores decisiones.', 'Puedes dejar pasar este y esperar el siguiente.'],
+      despues: ['Revisa con calma, sin juicio.', 'Cerrar a tiempo también es disciplina.', 'Un buen día es uno donde respetaste tus reglas.', 'Lo que aprendiste hoy vale más que el resultado.', 'Descansa: mañana la mesa sigue aquí.', 'Una línea de tu día basta.', 'Cada día limpio suma.', 'Ya hiciste suficiente por hoy.'],
+      semana: ['Mira la semana como un todo, no por un solo día.', 'Lo que cambias es más importante que lo que perdiste.', 'Una regla nueva a la vez.', 'Creces semana a semana, aunque el P&L tarde en mostrarlo.']
+    },
+    custCount: (n, m) => `Ves ${n} tarjetas en este modo. Para empezar te sugiero ${m} como máximo.`, custLead: 'va primero en este modo', custFixed: 'siempre visible',
+    custUp: (x) => `Subir ${x}`, custDown: (x) => `Bajar ${x}`, custWide: 'Ancha', custNarrow: 'Normal', custReset: 'Volver al orden de inicio',
     planCrypto: 'Plan cripto', sym: 'Mercado', planWhy: 'Por qué', planZone: 'Mejor zona', planNoSym: (x) => `El plan de hoy no trae ${x}.`,
     // estado
     estP: 'Antes de abrir: ¿cómo llegas hoy?', estSleep: 'Sueño', estMood: 'Ánimo', estStake: 'Presión por el dinero', estLow: 'Hoy llegas cansado o presionado. Un día así pide medio riesgo, o descansar.', estOk: 'Llegas bien. Tu plan te espera.', estSave: 'Guardar', estSaved: 'Check-in guardado.',
@@ -405,7 +413,7 @@ export const T = {
     pushNo: 'This browser cannot receive alerts.', pushIos: 'On iPhone: first add TDL Command to your home screen (Share > Add to Home Screen) and turn them on from there.',
     pushFail: 'I could not turn on alerts. Try again.',
     modes: { antes: 'Before', durante: 'During', despues: 'After' }, modeAuto: 'Auto', modeAutoP: 'switches with your day', focus: 'Focus', customize: 'Customize',
-    custT: 'Cards in this mode', custP: 'Choose what you see at each moment of the day.', custRedo: 'Redo the guided setup',
+    custT: 'Cards in this mode', custP: 'Choose what you see at each moment of the day, in what order and how wide each card is. It is saved to your account.', custRedo: 'Redo the guided setup',
     cards: { acuerdo: 'Coach agreement', pulso: 'Market pulse', salud: 'Data health', contexto: 'Market context', puerta: 'The gate', plan: "Today's plan", estado: 'How you show up', huella: 'Risk footprint', noticias: 'News', zonas: 'Zone map', sesgo: 'Bias', escenarios: 'Scenarios A and B', rutina: 'Your routine', reglas: 'Your rules', movil: 'On your phone', ficha: 'Trade ticket', vivo: 'Live', guardian: 'Account guardian', tamano: 'Earned size', dia: 'How the day is going', tudia: 'Your day', cierre: 'Close summary', revdia: "Today's review", racha: 'Streak', setups: 'Setups', pregunta: 'Ask your journal', dinero: 'Money and accounts', ritual: 'Night ritual', lab: 'Lab' },
     stale: (t) => `Data from ${t}`, zonesStale: (t) => `These zones are from ${t}; new ones will show up here when they arrive.`, planStale: (t) => `This plan is from ${t}. When the new plan arrives, you will see it here.`,
     ctx: {
@@ -462,6 +470,14 @@ export const T = {
       group: (best, d, k, net, n) => `${d[0].toUpperCase() + d.slice(1)}, the ${best ? 'best' : 'worst'} is ${k}: ${net} over ${n} trades.`
     },
     acNone: 'There is no Coach review with an agreement yet.', acFrom: (d) => `From the ${d} review.`, acOpen: 'Read the full review',
+    quotesBy: {
+      antes: ['Today it is enough to follow your plan.', 'Waiting for your zone is trading too.', 'The best trade can be the one you do not take.', 'If price does not reach your zone, there is no trade.', 'You are here to execute, not to win anything back.', 'Plan first, click second.', 'Patience is part of your edge.', 'Your zone is waiting; there is nothing to chase.'],
+      durante: ['Breathe before every click.', 'Your stop is what lets you come back tomorrow.', 'One trade at a time.', 'If you doubt, the size gets smaller.', 'The plan leads, not the last candle.', 'Respecting the stop is a win too.', 'Fewer trades, better decisions.', 'You can let this one go and wait for the next.'],
+      despues: ['Review calmly, without judgment.', 'Closing on time is discipline too.', 'A good day is one where you kept your rules.', 'What you learned today is worth more than the result.', 'Rest: the desk will still be here tomorrow.', 'One line about your day is enough.', 'Every clean day adds up.', 'You have done enough for today.'],
+      semana: ['Look at the week as a whole, not one day.', 'What you change matters more than what you lost.', 'One new rule at a time.', 'You grow week by week, even when the P&L takes longer to show it.']
+    },
+    custCount: (n, m) => `You see ${n} cards in this mode. To start, I suggest ${m} at most.`, custLead: 'comes first in this mode', custFixed: 'always visible',
+    custUp: (x) => `Move ${x} up`, custDown: (x) => `Move ${x} down`, custWide: 'Wide', custNarrow: 'Normal', custReset: 'Back to the starting order',
     planCrypto: 'Crypto plan', sym: 'Market', planWhy: 'Why', planZone: 'Best zone', planNoSym: (x) => `Today's plan does not cover ${x}.`,
     estP: 'Before you open: how do you show up today?', estSleep: 'Sleep', estMood: 'Mood', estStake: 'Money pressure', estLow: 'You are tired or under pressure today. A day like this calls for half risk, or rest.', estOk: 'You show up well. Your plan is waiting.', estSave: 'Save', estSaved: 'Check-in saved.',
     hP: 'How much this moment looks like the ones that cost you.', hLow: 'Calm', hMid: 'Careful', hHigh: 'Better wait',

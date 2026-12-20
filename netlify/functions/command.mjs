@@ -63,7 +63,7 @@ const MAX_ACCTS = 12;
 
 export const DEFAULT_SETTINGS = {
   lang: 'es', name: '', riskUsd: 200, dayLossUsd: 500, maxTrades: 5, pauseMin: 15, autoPause: true, why: '',
-  cardsOff: [], focusR: false, accountPrice: 0, sessions: [], blocks: [], ritualHour: '', avatar: '', rulesOn: [], onboarded: false
+  cardsOff: [], cardsOn: [], cardOrder: {}, cardSize: {}, focusR: false, accountPrice: 0, sessions: [], blocks: [], ritualHour: '', avatar: '', rulesOn: [], onboarded: false
 };
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const cleanSpans = (v, max) => (Array.isArray(v) ? v : []).slice(0, max)
@@ -94,6 +94,10 @@ export function cleanSettings(body, prev = DEFAULT_SETTINGS) {
     autoPause: b.autoPause === undefined ? prev.autoPause : !!b.autoPause,
     why: b.why === undefined ? prev.why : str(b.why, 400),
     cardsOff: b.cardsOff === undefined ? prev.cardsOff : (Array.isArray(b.cardsOff) ? b.cardsOff : []).slice(0, 60).map((x) => str(x, 20)),
+    // tarjetas extra que prendiste, el orden de cada modo y su ancho ('w' ancha, 'n' angosta)
+    cardsOn: b.cardsOn === undefined ? (prev.cardsOn || []) : (Array.isArray(b.cardsOn) ? b.cardsOn : []).slice(0, 60).map((x) => str(x, 24)),
+    cardOrder: b.cardOrder === undefined ? (prev.cardOrder || {}) : Object.fromEntries(['antes', 'durante', 'despues'].map((m) => [m, (Array.isArray(b.cardOrder && b.cardOrder[m]) ? b.cardOrder[m] : []).slice(0, 30).map((x) => str(x, 16)).filter(Boolean)])),
+    cardSize: b.cardSize === undefined ? (prev.cardSize || {}) : Object.fromEntries(Object.entries(b.cardSize && typeof b.cardSize === 'object' ? b.cardSize : {}).slice(0, 60).filter(([k, v]) => /^(antes|durante|despues):[a-z]{2,16}$/.test(k) && (v === 'w' || v === 'n'))),
     focusR: b.focusR === undefined ? prev.focusR : !!b.focusR,
     accountPrice: b.accountPrice === undefined ? prev.accountPrice : num(b.accountPrice, 0, 100000, prev.accountPrice),
     sessions: b.sessions === undefined ? prev.sessions : cleanSpans(b.sessions, 6),
