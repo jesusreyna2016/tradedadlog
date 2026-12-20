@@ -8,12 +8,20 @@
 //   POST /api/command?action=ficha-del { id }
 //   POST /api/command?action=pause     { start:true, min, reason, lossId } | { end:'done'|'early' }
 //   POST /api/command?action=review    { id, setup, emotion, kept, note }
+//   POST /api/command?action=week      { week:'YYYY-MM-DD' (lunes), good, change, rule }   reflexion semanal
+//   GET  /api/command?action=bars&fam=NQ&from=ms&to=ms  -> velas de 5m de futuros (bus del Session Analyst)
 //
 // Todo se guarda en Netlify Blobs (store 'command'):
 //   settings      -> ajustes del dueño
 //   day:<fecha>   -> { gate, fichas, pause, pauses } del dia de Chicago
 //   reviews       -> { <tradeId>: { setup, emotion, kept, note, at } }
 //   fichas        -> [ficha] las ultimas 500 de todos los dias (el journal las cruza con los trades)
+//   gatelog       -> { <fecha>: openAt } a que hora se abrio la puerta cada dia (para el costo de no seguirte)
+//   weeks         -> { <lunes>: { good, change, rule, at } } reflexion de la revision semanal
+//   bars:<dia>    -> velas de 5m de un dia UTC ya cerrado (copia del bus, no cambia)
+//
+// Ademas, cada ficha se copia a los planes del vigilante (store 'live', 'plans', id 'tdlc:<id>') para que el
+// aviso de 'entraste sin plan' reconozca un trade con ficha. Las de Mi Mesa se conservan.
 //   trades        -> cache incremental de posiciones cerradas por cuenta { at, byAcct:{ id:{ lastAt, items } } }
 //
 // MFP: la key es de solo lectura y comparte 120 GET/h con el vigilante (ver _mfp.mjs). Esta funcion usa el
@@ -22,6 +30,7 @@
 import { getStore } from '@netlify/blobs';
 import { ownerFromToken } from './_push.mjs';
 import { hasKey, closedPositions, familyOf, useBudget } from './_mfp.mjs';
+import { busGet } from './_sa-bus.mjs';
 
 const cors = {
   'access-control-allow-origin': '*',
@@ -61,7 +70,9 @@ export function cleanSettings(body, prev = DEFAULT_SETTINGS) {
     maxTrades: Math.round(num(b.maxTrades, 1, 50, prev.maxTrades)),
     pauseMin: Math.round(num(b.pauseMin, 1, 240, prev.pauseMin)),
     autoPause: b.autoPause === undefined ? prev.autoPause : !!b.autoPause,
-    why: b.why === undefined ? prev.why : str(b.why, 400)
+    why: b.why === undefined ? prev.why : str(b.why, 400),
+    // desde cuando cuentan las reglas de ficha y puerta (la primera vez que se guardan los ajustes)
+    since: prev.since || Date.now()
   };
 }
 
@@ -108,10 +119,56 @@ export function toTrade(p, acctName) {
   };
 }
 
+// Noticia fuerte de USD a 10 min o menos (antes o despues): la puerta no se abre
+export const NEWS_LOCK_MIN = 10;
+export function newsLock(events, now = Date.now()) {
+  const hit = (events || []).filter((e) => e && e.impact === 'high' && e.currency === 'USD' && Math.abs(e.ts - now) <= NEWS_LOCK_MIN * 60e3)
+    .sort((a, b) => a.ts - b.ts)[0];
+  return hit ? { title: hit.title, ts: hit.ts, until: hit.ts + NEWS_LOCK_MIN * 60e3 } : null;
+}
+
+// fam de MFP -> simbolo del bus de velas
+const BAR_SYM = { BTC: 'BTCUSDT', ETH: 'ETHUSDT' };
+async function loadBars(store, fam, from, to, now) {
+  const sym = BAR_SYM[fam] || fam;
+  const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const days = [];
+  for (let d = Date.UTC(...utcDay(from).split('-').map((x, i) => (i === 1 ? +x - 1 : +x))); d <= to; d += DAY_MS) days.push(utcDay(d));
+  const out = [];
+  for (const day of days.slice(0, 3)) {
+    // el bus reescribe hoy y ayer cada hora; lo anterior ya no cambia y se guarda aqui
+    const settled = day < utcDay(now - DAY_MS);
+    let file = settled ? await readJSON(store, 'bars:' + day, null) : null;
+    if (!file) {
+      try {
+        const f = await busGet('bars/' + day + '.json');
+        file = f && f.content ? JSON.parse(f.content) : null;
+      } catch (e) { file = null; }
+      if (file && settled) await store.setJSON('bars:' + day, file).catch(() => {});
+    }
+    const rows = (file && file.symbols && file.symbols[sym]) || [];
+    for (const r of rows) if (r[0] * 1000 >= from && r[0] * 1000 <= to && r[0] % 300 === 0) out.push(r);
+  }
+  out.sort((a, b) => a[0] - b[0]);
+  return { sym, bars: out.filter((r, i) => i === 0 || r[0] !== out[i - 1][0]) };
+}
+
 const emptyDay = () => ({ gate: { checks: [], openAt: null }, fichas: [], pause: null, pauses: [] });
 
 async function readJSON(store, key, d) {
   try { return (await store.get(key, { type: 'json' })) ?? d; } catch (e) { return d; }
+}
+
+// Copia la ficha a los planes del vigilante (o la quita). De mejor esfuerzo: un fallo aqui no rompe la ficha.
+async function syncPlans(add, delId) {
+  try {
+    const live = getStore('live');
+    const doc = (await readJSON(live, 'plans', null)) || { plans: [] };
+    const cut = Date.now() - DAY_MS;
+    let plans = (doc.plans || []).filter((p) => !(String(p.id).startsWith('tdlc:') && (p.ts < cut || p.id === 'tdlc:' + delId)));
+    if (add) plans = plans.concat({ id: 'tdlc:' + add.id, fam: add.fam, side: add.side, ts: add.at, status: 'abierta', acct: null });
+    await live.setJSON('plans', { plans: plans.slice(-50), at: Date.now() });
+  } catch (e) { /* nada */ }
 }
 
 async function loadTrades(store, days, now) {
@@ -168,18 +225,26 @@ export default async (req) => {
 
   try {
     if (req.method === 'GET' && action === 'state') {
-      const [settings, day, reviews, live] = await Promise.all([
+      const [settings, day, reviews, live, weeks] = await Promise.all([
         readJSON(store, 'settings', null), readJSON(store, dayKey, null), readJSON(store, 'reviews', {}),
-        readJSON(getStore('live'), 'snapshot', null)
+        readJSON(getStore('live'), 'snapshot', null), readJSON(store, 'weeks', {})
       ]);
+      const snap = live || {};
       return json({
         today, now,
         settings: { ...DEFAULT_SETTINGS, ...(settings || {}) },
         firstRun: !settings,
         day: day || emptyDay(),
         reviews,
-        accounts: ((live && live.accounts) || []).map((a) => ({ id: a.id, name: a.name, number: a.number, stage: a.stage, status: a.status, balance: a.balance, startingBalance: a.startingBalance })),
-        accountsAt: (live && live.updatedAt) || null
+        weeks,
+        accounts: (snap.accounts || []).map((a) => ({
+          id: a.id, name: a.name, number: a.number, stage: a.stage, status: a.status, balance: a.balance, startingBalance: a.startingBalance,
+          // guardian: margen al limite diario y al drawdown que da MFP, dias antes de inactividad y lo abierto
+          risk: (snap.risk && snap.risk[a.id]) || null,
+          inactivity: (snap.inactivity && snap.inactivity[a.id]) || null,
+          open: ((snap.open && snap.open[a.id]) || []).map((p) => ({ symbol: p.symbol, fam: familyOf(p.symbol), side: p.side, size: p.size, entry: p.entry, stop: !!p.stop, openedAt: p.openedAt }))
+        })),
+        accountsAt: snap.updatedAt || null
       });
     }
     if (req.method === 'GET' && action === 'trades') {
@@ -187,7 +252,14 @@ export default async (req) => {
       const out = await loadTrades(store, days, now);
       const from = now - days * DAY_MS;
       out.fichas = (await readJSON(store, 'fichas', [])).filter((f) => f.at > from);
+      out.gates = await readJSON(store, 'gatelog', {});
       return json(out);
+    }
+    if (req.method === 'GET' && action === 'bars') {
+      const fam = str(url.searchParams.get('fam'), 12).toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const from = +url.searchParams.get('from') || 0, to = +url.searchParams.get('to') || 0;
+      if (!fam || !from || !to || to <= from || to - from > 2 * DAY_MS) return json({ error: 'range' }, 400);
+      return json(await loadBars(store, fam, from, to, now));
     }
     if (req.method !== 'POST') return json({ error: 'action' }, 400);
     const body = await req.json().catch(() => null);
@@ -211,6 +283,17 @@ export default async (req) => {
       return json({ ok: true, review: all[id] });
     }
 
+    if (action === 'week') {
+      const wk = str(body.week, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(wk)) return json({ error: 'week' }, 400);
+      const all = await readJSON(store, 'weeks', {});
+      all[wk] = { good: str(body.good, 500), change: str(body.change, 500), rule: str(body.rule, 200), at: now };
+      const keys = Object.keys(all).sort();
+      for (const k of keys.slice(0, Math.max(0, keys.length - 60))) delete all[k];
+      await store.setJSON('weeks', all);
+      return json({ ok: true, week: all[wk] });
+    }
+
     // lo demas vive en el dia de hoy (Chicago)
     const day = { ...emptyDay(), ...(await readJSON(store, dayKey, {})) };
     if (action === 'gate') {
@@ -219,7 +302,12 @@ export default async (req) => {
       if (body.open === true) {
         if (day.gate.checks.length < GATE_IDS.length) return json({ error: 'gate-incomplete' }, 400);
         if (day.pause && day.pause.until > now) return json({ error: 'paused' }, 409);
+        const news = await readJSON(getStore('cc'), 'news', null);
+        const lock = newsLock(news && news.events, now);
+        if (lock) return json({ error: 'news', lock }, 409);
         day.gate.openAt = now;
+        const log = await readJSON(store, 'gatelog', {});
+        if (!log[today]) { log[today] = now; await store.setJSON('gatelog', log); }
       }
       if (body.open === false) day.gate.openAt = null;
     } else if (action === 'ficha') {
@@ -227,9 +315,11 @@ export default async (req) => {
       if (!f) return json({ error: 'ficha-invalid' }, 400);
       day.fichas = day.fichas.concat(f).slice(-40);
       await store.setJSON('fichas', (await readJSON(store, 'fichas', [])).concat(f).slice(-500));
+      await syncPlans(f, null);
     } else if (action === 'ficha-del') {
       day.fichas = day.fichas.filter((f) => f.id !== String(body.id));
       await store.setJSON('fichas', (await readJSON(store, 'fichas', [])).filter((f) => f.id !== String(body.id)));
+      await syncPlans(null, String(body.id));
     } else if (action === 'pause') {
       if (body.start) {
         const settings = { ...DEFAULT_SETTINGS, ...(await readJSON(store, 'settings', {})) };
