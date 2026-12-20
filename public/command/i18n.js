@@ -145,7 +145,7 @@ export const T = {
     // v3
     modes: { antes: 'Antes', durante: 'Durante', despues: 'Después' }, modeAuto: 'Auto', modeAutoP: 'cambia solo con tu día', focus: 'Enfoque', customize: 'Personalizar',
     custT: 'Tarjetas de este modo', custP: 'Elige qué ves en cada momento del día.', custRedo: 'Rehacer el arranque guiado',
-    cards: { pulso: 'Pulso del mercado', salud: 'Salud de los datos', contexto: 'Contexto del mercado', puerta: 'La puerta', plan: 'Plan del día', estado: 'Cómo llegas', huella: 'Huella de riesgo', noticias: 'Noticias', zonas: 'Mapa de zonas', sesgo: 'Sesgo', escenarios: 'Escenarios A y B', rutina: 'Tu rutina', reglas: 'Tus reglas', movil: 'En tu teléfono', ficha: 'Ficha del trade', vivo: 'En vivo', guardian: 'Guardián de cuentas', tamano: 'Tamaño que se gana', dia: 'Cómo va el día', tudia: 'Tu día', cierre: 'Resumen al cierre', revdia: 'Revisión del día', racha: 'Racha', setups: 'Setups', pregunta: 'Pregúntale a tu journal', dinero: 'Dinero y cuentas', ritual: 'Ritual de noche', lab: 'Lab' },
+    cards: { acuerdo: 'Acuerdo del Coach', pulso: 'Pulso del mercado', salud: 'Salud de los datos', contexto: 'Contexto del mercado', puerta: 'La puerta', plan: 'Plan del día', estado: 'Cómo llegas', huella: 'Huella de riesgo', noticias: 'Noticias', zonas: 'Mapa de zonas', sesgo: 'Sesgo', escenarios: 'Escenarios A y B', rutina: 'Tu rutina', reglas: 'Tus reglas', movil: 'En tu teléfono', ficha: 'Ficha del trade', vivo: 'En vivo', guardian: 'Guardián de cuentas', tamano: 'Tamaño que se gana', dia: 'Cómo va el día', tudia: 'Tu día', cierre: 'Resumen al cierre', revdia: 'Revisión del día', racha: 'Racha', setups: 'Setups', pregunta: 'Pregúntale a tu journal', dinero: 'Dinero y cuentas', ritual: 'Ritual de noche', lab: 'Lab' },
     stale: (t) => `Datos de ${t}`, zonesStale: (t) => `Estas zonas son de ${t}; las nuevas aparecen aquí cuando lleguen.`, planStale: (t) => `Este plan es de ${t}. Cuando llegue el plan nuevo, lo verás aquí.`,
     ctx: {
       fail: 'No pude leer el contexto del mercado ahora.', vix: 'VIX', dxy: 'Dólar (DXY)', y10: 'Bono a 10 años', y2: 'Futuro del bono a 2 años', breadth: 'Amplitud', leaders: 'Líderes del NQ', fng: 'Miedo y codicia',
@@ -180,6 +180,27 @@ export const T = {
     labStat: { midiendo: 'midiendo', confirmada: 'se sostiene', descartada: 'no se sostiene' }, labLine: (n, w, r) => `${n ?? '—'} trades · gana ${w != null ? Math.round(w) + '%' : '—'} · ${r != null ? (r > 0 ? '+' : '') + (+r).toFixed(2) + ' R' : '—'}`,
     labAsOf: (t) => `El Lab midió por última vez ${t}.`,
     famName: { ORB: 'Ruptura del rango de apertura', IBB: 'Ruptura del IB', IBL: 'Niveles del IB', SWR: 'Barrida y reclaim', SWC: 'Barrida aceptada', VA80: 'Regla del 80 %', PB: 'Pullback a EMA20 o VWAP', RIF: 'Rango, ruptura e iFVG', RBO: 'Ruptura de rango', ZON: 'Zonas', VAO: 'Apertura frente al valor', VAE: 'Rechazo o aceptación en VAH o VAL', NPOC: 'Naked POC como imán', MAP: 'Eventos en niveles de tiempo' },
+    shotT: 'Captura (opcional)', shotAdd: 'Agregar captura', shotChange: 'Cambiar captura', shotDel: 'Quitar', shotAlt: 'Captura del trade', shotSaved: 'Captura guardada.', shotGone: 'Captura quitada.', shotBig: 'Esa imagen pesa demasiado. Prueba con una captura más chica.',
+    ecT: 'Al entrar:', ecNone: 'no hay velas del TDL Feed de ese momento.', ecAt: (hm) => `lo que marcaba la vela de 5 min que cerró a las ${hm}.`,
+    ecBias: (d, sc, against) => `Sesgo ${d.toLowerCase()} (${sc} de 7)${against ? ', y el trade fue en contra' : ''}.`,
+    ecVwap: (d, up) => `${d} pts ${up ? 'arriba' : 'abajo'} del VWAP.`, ecCloud: (up) => `Nube 20/50 ${up ? 'alcista' : 'bajista'}.`,
+    ecLevel: (n, d, up, near) => `${near ? 'Cerca de' : 'A'} ${n}: ${d} pts ${up ? 'arriba' : 'abajo'}.`,
+    ecChop: (n) => `Chop ${n}${n >= 60 ? ': mercado de lado' : ''}.`, ecStretch: (x) => `Estiramiento ${x} ATR.`, ecVix: (v) => `VIX ${v}.`,
+    ecZone: (g, side, lo, hi) => `Dentro de la zona ${g} ${side.toLowerCase()} ${lo}–${hi} del plan intradía.`, ecNoZone: 'Fuera de las zonas del plan intradía.',
+    qf: {
+      dAll: 'en todos tus trades de los últimos 62 días', dFam: (x) => `en ${x}`, dLong: 'en largos', dShort: 'en cortos', dSess: (x) => `en ${x}`, dDow: (x) => `los ${x}`,
+      dDay: (d) => `el ${d}`, dRange: (a, b) => `del ${a} al ${b}`, dAfterLoss: 'después de una pérdida', dFicha: 'con ficha', dNoFicha: 'sin ficha', dImprov: 'improvisados',
+      dEmo: (x) => `cuando estabas ${x}`, dSetup: (x) => `con el setup "${x}"`, dDur: (more, m) => `${more ? 'de más de' : 'de menos de'} ${m} min`,
+      none: (d) => `No encuentro trades ${d}.`,
+      summary: (d, n, net, w, aw, al, f) => `${d[0].toUpperCase() + d.slice(1)}: ${n} trades, neto ${net}, ganaste el ${w}. Ganador promedio ${aw}, perdedor promedio ${al}, comisiones ${f}.`,
+      net: (d, net, n) => `${d[0].toUpperCase() + d.slice(1)} llevas ${net} en ${n} trades.`, win: (d, w, n) => `${d[0].toUpperCase() + d.slice(1)} ganaste el ${w} de ${n} trades.`,
+      fees: (d, f, n) => `${d[0].toUpperCase() + d.slice(1)} pagaste ${f} en comisiones en ${n} trades.`, count: (d, n) => `${d[0].toUpperCase() + d.slice(1)} hiciste ${n} trades.`,
+      dur: (d, a, b) => `${d[0].toUpperCase() + d.slice(1)}, tus ganadores duran ${a} de mediana y tus perdedores ${b}.`,
+      streak: (d, n) => `${d[0].toUpperCase() + d.slice(1)}, tu racha más larga de pérdidas fue de ${n} trades seguidos.`,
+      oneTrade: (best, d, fam, side, day, hm, net) => `${best ? 'Tu mejor trade' : 'Tu peor trade'} ${d}: ${fam} ${side.toLowerCase()} del ${day} a las ${hm}, ${net}.`,
+      group: (best, d, k, net, n) => `${d[0].toUpperCase() + d.slice(1)}, ${best ? 'lo mejor' : 'lo peor'} es ${k}: ${net} en ${n} trades.`
+    },
+    acNone: 'Todavía no hay una review del Coach con acuerdo.', acFrom: (d) => `De la review del ${d}.`, acOpen: 'Leer la review completa',
     planCrypto: 'Plan cripto', sym: 'Mercado', planWhy: 'Por qué', planZone: 'Mejor zona', planNoSym: (x) => `El plan de hoy no trae ${x}.`,
     // estado
     estP: 'Antes de abrir: ¿cómo llegas hoy?', estSleep: 'Sueño', estMood: 'Ánimo', estStake: 'Presión por el dinero', estLow: 'Hoy llegas cansado o presionado. Un día así pide medio riesgo, o descansar.', estOk: 'Llegas bien. Tu plan te espera.', estSave: 'Guardar', estSaved: 'Check-in guardado.',
@@ -223,7 +244,7 @@ export const T = {
     // setups
     stNone: 'Pon el setup en tus fichas o revisiones y aquí verás cuál funciona.', stPaused: 'en pausa: sus últimos trades no funcionan', stLast: (n, w) => `últimos ${n}: ganan ${w}`, stRule: 'Cada setup se mide en sus últimos 20 trades. Si pierde y gana menos del 40%, queda en pausa y suma a tu huella.', stN: (n, w) => `${n} trades · ganan ${w}`,
     // pregunta
-    qP: 'Preguntas con respuesta de tus propios números.', qList: ['¿Cuál es mi peor hora?', '¿Cómo me va después de una pérdida?', '¿Qué día de la semana opero peor?', '¿Cuánto pago en comisiones?', '¿Cuál es mi mejor setup?', '¿Cuánto duran mis trades ganadores?'],
+    qP: 'Pregunta lo que quieras de tus trades y te contesto con tus números: mercado, lado, sesión, día, periodo, setup, emoción o después de una pérdida.', qList: ['¿Cuál es mi peor hora?', '¿Cómo me va después de una pérdida?', '¿Qué día de la semana opero peor?', '¿Cuánto pago en comisiones?', '¿Cuál es mi mejor setup?', '¿Cuánto duran mis trades ganadores?'],
     qAns: {
       hour: (h, net, n, bh, bnet) => `Tu peor franja es ${h}: ${net} en ${n} trades. La mejor es ${bh}: ${bnet}.`,
       loss: (w1, n1, w2) => `Después de una pérdida ganas el ${w1} (${n1} trades). El resto del tiempo ganas el ${w2}.`,
@@ -232,7 +253,7 @@ export const T = {
       setup: (s, w, net) => `Tu mejor setup es "${s}": gana el ${w} y suma ${net}.`, setupNone: 'Todavía no hay setups en tus revisiones.',
       dur: (a, b) => `Tus ganadores duran ${a} de mediana y tus perdedores ${b}.`
     },
-    qNoData: 'Todavía no hay trades suficientes.', qType: 'O escribe una pregunta', qAsk: 'Preguntar', qUnknown: 'Esa no la sé responder todavía. Prueba con una de las preguntas de arriba.',
+    qNoData: 'Todavía no hay trades suficientes.', qType: 'Por ejemplo: ¿cómo me fue en NQ los viernes después de una pérdida?', qAsk: 'Preguntar', qUnknown: 'Esa no la sé responder todavía. Prueba nombrando un mercado, un día o un periodo.',
     // dinero
     mnSpent: 'Gastado en cuentas', mnPaid: 'Cobrado', mnNet: 'Neto', mnBought: (n) => `${n} cuentas`, mnLost: (n) => `${n} perdidas`, mnPrice: 'Pon el precio de cada cuenta en Ajustes para ver lo gastado.',
     mnBuy: 'Voy a comprar otra cuenta', buyT: 'Antes de comprar otra cuenta', buyP: 'Espera 10 minutos. Si sigues queriendo comprarla después, adelante.',
@@ -385,7 +406,7 @@ export const T = {
     pushFail: 'I could not turn on alerts. Try again.',
     modes: { antes: 'Before', durante: 'During', despues: 'After' }, modeAuto: 'Auto', modeAutoP: 'switches with your day', focus: 'Focus', customize: 'Customize',
     custT: 'Cards in this mode', custP: 'Choose what you see at each moment of the day.', custRedo: 'Redo the guided setup',
-    cards: { pulso: 'Market pulse', salud: 'Data health', contexto: 'Market context', puerta: 'The gate', plan: "Today's plan", estado: 'How you show up', huella: 'Risk footprint', noticias: 'News', zonas: 'Zone map', sesgo: 'Bias', escenarios: 'Scenarios A and B', rutina: 'Your routine', reglas: 'Your rules', movil: 'On your phone', ficha: 'Trade ticket', vivo: 'Live', guardian: 'Account guardian', tamano: 'Earned size', dia: 'How the day is going', tudia: 'Your day', cierre: 'Close summary', revdia: "Today's review", racha: 'Streak', setups: 'Setups', pregunta: 'Ask your journal', dinero: 'Money and accounts', ritual: 'Night ritual', lab: 'Lab' },
+    cards: { acuerdo: 'Coach agreement', pulso: 'Market pulse', salud: 'Data health', contexto: 'Market context', puerta: 'The gate', plan: "Today's plan", estado: 'How you show up', huella: 'Risk footprint', noticias: 'News', zonas: 'Zone map', sesgo: 'Bias', escenarios: 'Scenarios A and B', rutina: 'Your routine', reglas: 'Your rules', movil: 'On your phone', ficha: 'Trade ticket', vivo: 'Live', guardian: 'Account guardian', tamano: 'Earned size', dia: 'How the day is going', tudia: 'Your day', cierre: 'Close summary', revdia: "Today's review", racha: 'Streak', setups: 'Setups', pregunta: 'Ask your journal', dinero: 'Money and accounts', ritual: 'Night ritual', lab: 'Lab' },
     stale: (t) => `Data from ${t}`, zonesStale: (t) => `These zones are from ${t}; new ones will show up here when they arrive.`, planStale: (t) => `This plan is from ${t}. When the new plan arrives, you will see it here.`,
     ctx: {
       fail: 'I could not read the market context right now.', vix: 'VIX', dxy: 'Dollar (DXY)', y10: '10-year yield', y2: '2-year note future', breadth: 'Breadth', leaders: 'NQ leaders', fng: 'Fear and greed',
@@ -420,6 +441,27 @@ export const T = {
     labStat: { midiendo: 'measuring', confirmada: 'holds up', descartada: 'does not hold' }, labLine: (n, w, r) => `${n ?? '—'} trades · wins ${w != null ? Math.round(w) + '%' : '—'} · ${r != null ? (r > 0 ? '+' : '') + (+r).toFixed(2) + ' R' : '—'}`,
     labAsOf: (t) => `The Lab last measured ${t}.`,
     famName: { ORB: 'Opening range breakout', IBB: 'IB breakout', IBL: 'IB levels', SWR: 'Sweep and reclaim', SWC: 'Accepted sweep', VA80: '80% rule', PB: 'Pullback to EMA20 or VWAP', RIF: 'Range, break and iFVG', RBO: 'Range breakout', ZON: 'Zones', VAO: 'Open versus value', VAE: 'Rejection or acceptance at VAH or VAL', NPOC: 'Naked POC as a magnet', MAP: 'Events at time levels' },
+    shotT: 'Screenshot (optional)', shotAdd: 'Add screenshot', shotChange: 'Change screenshot', shotDel: 'Remove', shotAlt: 'Trade screenshot', shotSaved: 'Screenshot saved.', shotGone: 'Screenshot removed.', shotBig: 'That image is too large. Try a smaller screenshot.',
+    ecT: 'At entry:', ecNone: 'there are no TDL Feed candles from that moment.', ecAt: (hm) => `what the 5-min candle that closed at ${hm} showed.`,
+    ecBias: (d, sc, against) => `${d} bias (${sc} of 7)${against ? ', and the trade went against it' : ''}.`,
+    ecVwap: (d, up) => `${d} pts ${up ? 'above' : 'below'} VWAP.`, ecCloud: (up) => `${up ? 'Bullish' : 'Bearish'} 20/50 cloud.`,
+    ecLevel: (n, d, up, near) => `${near ? 'Near' : 'From'} ${n}: ${d} pts ${up ? 'above' : 'below'}.`,
+    ecChop: (n) => `Chop ${n}${n >= 60 ? ': sideways market' : ''}.`, ecStretch: (x) => `Stretch ${x} ATR.`, ecVix: (v) => `VIX ${v}.`,
+    ecZone: (g, side, lo, hi) => `Inside the ${g} ${side.toLowerCase()} zone ${lo}–${hi} of the intraday plan.`, ecNoZone: 'Outside the intraday plan zones.',
+    qf: {
+      dAll: 'across all your trades from the last 62 days', dFam: (x) => `in ${x}`, dLong: 'on longs', dShort: 'on shorts', dSess: (x) => `in ${x}`, dDow: (x) => `on ${x}`,
+      dDay: (d) => `on ${d}`, dRange: (a, b) => `from ${a} to ${b}`, dAfterLoss: 'after a loss', dFicha: 'with a ticket', dNoFicha: 'without a ticket', dImprov: 'improvised',
+      dEmo: (x) => `when you were ${x}`, dSetup: (x) => `with the setup "${x}"`, dDur: (more, m) => `${more ? 'longer than' : 'shorter than'} ${m} min`,
+      none: (d) => `I find no trades ${d}.`,
+      summary: (d, n, net, w, aw, al, f) => `${d[0].toUpperCase() + d.slice(1)}: ${n} trades, net ${net}, you won ${w}. Average winner ${aw}, average loser ${al}, fees ${f}.`,
+      net: (d, net, n) => `${d[0].toUpperCase() + d.slice(1)} you are at ${net} over ${n} trades.`, win: (d, w, n) => `${d[0].toUpperCase() + d.slice(1)} you won ${w} of ${n} trades.`,
+      fees: (d, f, n) => `${d[0].toUpperCase() + d.slice(1)} you paid ${f} in fees over ${n} trades.`, count: (d, n) => `${d[0].toUpperCase() + d.slice(1)} you made ${n} trades.`,
+      dur: (d, a, b) => `${d[0].toUpperCase() + d.slice(1)}, your winners last ${a} (median) and your losers ${b}.`,
+      streak: (d, n) => `${d[0].toUpperCase() + d.slice(1)}, your longest losing streak was ${n} trades in a row.`,
+      oneTrade: (best, d, fam, side, day, hm, net) => `${best ? 'Your best trade' : 'Your worst trade'} ${d}: ${fam} ${side.toLowerCase()} on ${day} at ${hm}, ${net}.`,
+      group: (best, d, k, net, n) => `${d[0].toUpperCase() + d.slice(1)}, the ${best ? 'best' : 'worst'} is ${k}: ${net} over ${n} trades.`
+    },
+    acNone: 'There is no Coach review with an agreement yet.', acFrom: (d) => `From the ${d} review.`, acOpen: 'Read the full review',
     planCrypto: 'Crypto plan', sym: 'Market', planWhy: 'Why', planZone: 'Best zone', planNoSym: (x) => `Today's plan does not cover ${x}.`,
     estP: 'Before you open: how do you show up today?', estSleep: 'Sleep', estMood: 'Mood', estStake: 'Money pressure', estLow: 'You are tired or under pressure today. A day like this calls for half risk, or rest.', estOk: 'You show up well. Your plan is waiting.', estSave: 'Save', estSaved: 'Check-in saved.',
     hP: 'How much this moment looks like the ones that cost you.', hLow: 'Calm', hMid: 'Careful', hHigh: 'Better wait',
@@ -447,7 +489,7 @@ export const T = {
     rdNone: 'No trade today broke your rules.', rdOpen: 'Review',
     rcDays: (n) => `${n} ${n === 1 ? 'day' : 'days'} in a row keeping your rules`, rcZero: 'A new streak starts today.', rcLegend: 'Last 30 days: green you kept them, red you broke a rule.',
     stNone: 'Add the setup to your tickets or reviews and you will see which one works here.', stPaused: 'paused: its recent trades are not working', stLast: (n, w) => `last ${n}: win ${w}`, stRule: 'Each setup is measured on its last 20 trades. If it loses and wins under 40%, it is paused and adds to your footprint.', stN: (n, w) => `${n} trades · win ${w}`,
-    qP: 'Questions answered with your own numbers.', qList: ['What is my worst time of day?', 'How do I do after a loss?', 'Which weekday do I trade worst?', 'How much do I pay in fees?', 'What is my best setup?', 'How long do my winners last?'],
+    qP: 'Ask anything about your trades and I answer with your numbers: market, side, session, day, period, setup, mood or after a loss.', qList: ['What is my worst time of day?', 'How do I do after a loss?', 'Which weekday do I trade worst?', 'How much do I pay in fees?', 'What is my best setup?', 'How long do my winners last?'],
     qAns: {
       hour: (h, net, n, bh, bnet) => `Your worst window is ${h}: ${net} over ${n} trades. The best is ${bh}: ${bnet}.`,
       loss: (w1, n1, w2) => `After a loss you win ${w1} (${n1} trades). The rest of the time you win ${w2}.`,
@@ -456,7 +498,7 @@ export const T = {
       setup: (s, w, net) => `Your best setup is "${s}": it wins ${w} and adds up to ${net}.`, setupNone: 'No setups in your reviews yet.',
       dur: (a, b) => `Your winners last ${a} (median) and your losers ${b}.`
     },
-    qNoData: 'Not enough trades yet.', qType: 'Or type a question', qAsk: 'Ask', qUnknown: 'I cannot answer that one yet. Try one of the questions above.',
+    qNoData: 'Not enough trades yet.', qType: 'For example: how did I do in NQ on Fridays after a loss?', qAsk: 'Ask', qUnknown: 'I cannot answer that one yet. Try naming a market, a day or a period.',
     mnSpent: 'Spent on accounts', mnPaid: 'Paid out', mnNet: 'Net', mnBought: (n) => `${n} accounts`, mnLost: (n) => `${n} lost`, mnPrice: 'Add the price of each account in Settings to see what you spent.',
     mnBuy: 'I am going to buy another account', buyT: 'Before buying another account', buyP: 'Wait 10 minutes. If you still want it afterwards, go ahead.',
     buyQ: 'Why do you want to buy it now?', buyStats: (lost, spent) => `This month you lost ${lost} accounts${spent ? ` and spent ${spent}` : ''}.`, buyCancel: 'I will not buy it', buyDone: '10 min have passed', buyGo: 'I still want to buy it',
