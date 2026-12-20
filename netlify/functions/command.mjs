@@ -16,6 +16,9 @@
 //   POST /api/command?action=buy       { start:true, why } | { end:'cancel'|'buy' }   pausa antes de comprar otra cuenta
 //   GET  /api/command?action=bars&fam=NQ&from=ms&to=ms  -> velas de 5m de futuros (bus del Session Analyst)
 //   GET  /api/command?action=pulse&fam=NQ -> sesgo de cada vela de 5 min (ultima hora) y como va el dia (TDL Feed)
+//   GET  /api/command?action=entry&fam=NQ&t=ms -> lo que marcaban tus indicadores en la vela de 5 min antes de entrar
+//   GET  /api/command?action=shot&id=<trade>  -> captura del trade   POST action=shot { id, data } (data vacio la borra)
+//   GET  /api/command?action=coach        -> estado del Coach y el acuerdo de su ultima review
 //   GET  /api/command?action=lab          -> resumen del Lab (reglas con ventaja, candidatas, estadisticas), cache 30 min
 //   GET  /api/command?action=health       -> salud de los datos: el contrato de tos-health y la frescura de cada fuente
 //
@@ -41,7 +44,8 @@ import { getStore } from '@netlify/blobs';
 import { ownerFromToken } from './_push.mjs';
 import { hasKey, closedPositions, familyOf, useBudget } from './_mfp.mjs';
 import { busGet } from './_sa-bus.mjs';
-import { biasRows, timeline } from './_pulse.mjs';
+import { biasRows, timeline, voteOf } from './_pulse.mjs';
+import { TVBAR_FIELDS } from './_tvbars.mjs';
 
 const cors = {
   'access-control-allow-origin': '*',
@@ -293,6 +297,55 @@ export function slimLab(j) {
 }
 const slimHealth = (j) => ({ checkedAt: j && j.checkedAt, status: j && j.status, marketOpen: j && j.marketOpen, items: ((j && j.items) || []).slice(0, 20).map((x) => ({ key: x.key, label: x.label, status: x.status, ageMin: x.ageMin, note: x.note })) });
 
+// ---------- journal: lo que marcaban tus indicadores al entrar, captura y acuerdo del Coach ----------
+const TVI = Object.fromEntries(TVBAR_FIELDS.map((f, i) => [f, i]));
+const CTX_FIELDS = ['c', 'vwap', 'ema20', 'ema50', 'ema200', 'pdh', 'pdl', 'do', 'onh', 'onl', 'asH', 'asL', 'ibh', 'ibl', 'atr5', 'atrD', 'chopIdx', 'stretchAtr', 'vix', 'emRegime', 'dPos'];
+export async function entryCtx(fam, t) {
+  const tos = getStore('tos');
+  const days = [...new Set([utcDay(t - DAY_MS), utcDay(t)])];
+  const rows = (await Promise.all(days.map((d) => readJSON(tos, `tvbar:${d}:${fam}`, [])))).flat().filter(Array.isArray).sort((a, b) => a[0] - b[0]);
+  // la vela de 5 min que estaba abierta al entrar se ve hasta su cierre: se usa la ultima cerrada antes de la entrada
+  let i = -1;
+  for (let k = 0; k < rows.length; k++) if (rows[k][0] + 5 * 60e3 <= t) i = k;
+  if (i < 0 || t - rows[i][0] > 40 * 60e3) return null;
+  const r = rows[i];
+  const at = Object.fromEntries(CTX_FIELDS.map((f) => [f, r[TVI[f]] ?? null]));
+  const vote = voteOf(rows, i, null);
+  // zona intradia que contenia el precio de entrada ese dia (registro del plan intradia)
+  let zone = null;
+  try {
+    const p = {};
+    new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(t)).forEach((x) => { if (x.type !== 'literal') p[x.type] = x.value; });
+    const log = await readJSON(getStore('intraday'), `log:${p.year}-${p.month}-${p.day}`, {});
+    const key = fam === 'ETH' || fam === 'BTC' ? fam + 'USDT' : fam;
+    const pad = (+at.atr5 || 0) * 0.5;
+    const z = Object.values(log).filter((x) => x.sym === key && x.lo != null && x.hi != null && (!x.createdAt || x.createdAt <= t) && at.c >= x.lo - pad && at.c <= x.hi + pad);
+    zone = z.sort((a, b) => Math.abs((a.lo + a.hi) / 2 - at.c) - Math.abs((b.lo + b.hi) / 2 - at.c))[0] || null;
+    if (zone) zone = { side: zone.side, lo: zone.lo, hi: zone.hi, grade: zone.grade, status: zone.status };
+  } catch (e) { zone = null; }
+  return { barAt: r[0], at, vote: vote ? { score: vote.score, dir: vote.dir, votes: vote.votes } : null, zone };
+}
+export function agreementOf(md) {
+  const m = String(md || '').match(/^##\s*Acuerdo[^\n]*\n([\s\S]*?)(?=^##\s|$(?![\s\S]))/mi);
+  return m ? m[1].replace(/\s+/g, ' ').trim().slice(0, 700) : null;
+}
+async function coachOf(store, now) {
+  const tr = await cachedRaw(store, 'coachcache', TOS_RAW + '/live/trader.json', 5 * 60e3, now, (j) => ({ asOf: j.asOf, state: j.state, streak: j.disciplineStreak, violations: j.todayViolations, budget: j.sessionBudget || null, lastReview: j.lastReview || null }));
+  let agreement = null;
+  const path = tr && tr.lastReview && tr.lastReview.path;
+  if (path && /^reviews\/[0-9]{4}-[0-9]{2}-[0-9]{2}\.md$/.test(path)) {
+    const c = await readJSON(store, 'agreecache', null);
+    if (c && c.path === path) agreement = c.text;
+    else {
+      try {
+        const r = await fetch(`${TOS_RAW}/${path}?t=${now}`, { signal: AbortSignal.timeout(6000) });
+        if (r.ok) { agreement = agreementOf(await r.text()); await store.setJSON('agreecache', { path, text: agreement, at: now }); }
+      } catch (e) { agreement = c ? c.text : null; }
+    }
+  }
+  return { coach: tr, agreement, reviewUrl: path ? `https://github.com/jesusreyna2016/trader-os-bus/blob/main/${path}` : null };
+}
+
 export default async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
@@ -351,6 +404,19 @@ export default async (req) => {
       if (!fam) return json({ error: 'fam' }, 400);
       return json(await pulseOf(fam, now));
     }
+    if (req.method === 'GET' && action === 'entry') {
+      const fam = str(url.searchParams.get('fam'), 8).toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const t = +url.searchParams.get('t') || 0;
+      if (!fam || !t) return json({ error: 'range' }, 400);
+      return json({ ctx: await entryCtx(fam, t) });
+    }
+    if (req.method === 'GET' && action === 'shot') {
+      const id = str(url.searchParams.get('id'), 80);
+      return json({ shot: id ? await readJSON(store, 'shot:' + id, null) : null });
+    }
+    if (req.method === 'GET' && action === 'coach') {
+      return json(await coachOf(store, now));
+    }
     if (req.method === 'GET' && action === 'lab') {
       return json({ lab: await cachedRaw(store, 'labcache', TOS_RAW + '/live/lab.json', 30 * 60e3, now, slimLab) });
     }
@@ -375,7 +441,7 @@ export default async (req) => {
       const id = str(body.id, 80);
       if (!id) return json({ error: 'id' }, 400);
       const all = await readJSON(store, 'reviews', {});
-      all[id] = cleanReview(body);
+      all[id] = { ...cleanReview(body), shot: !!(all[id] && all[id].shot) };
       // se guardan los ultimos ~400
       const keys = Object.keys(all).sort((a, b) => (all[a].at || 0) - (all[b].at || 0));
       for (const k of keys.slice(0, Math.max(0, keys.length - 400))) delete all[k];
@@ -437,6 +503,22 @@ export default async (req) => {
       day.fichas = day.fichas.concat(f).slice(-40);
       await store.setJSON('fichas', (await readJSON(store, 'fichas', [])).concat(f).slice(-500));
       await syncPlans(f, null);
+    } else if (action === 'shot') {
+      // captura opcional del trade: una imagen JPEG o PNG ya reducida en la pagina, de 600 KB como maximo
+      const id = str(body.id, 80);
+      const data = typeof body.data === 'string' ? body.data : '';
+      if (!id) return json({ error: 'id' }, 400);
+      const all = await readJSON(store, 'reviews', {});
+      if (!data) {
+        await store.delete('shot:' + id);
+        if (all[id]) { all[id].shot = false; await store.setJSON('reviews', all); }
+        return json({ ok: true, review: all[id] || null });
+      }
+      if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(data) || data.length > 800000) return json({ error: 'shot-invalid' }, 400);
+      await store.setJSON('shot:' + id, { data, at: now });
+      all[id] = { ...(all[id] || { setup: '', emotion: '', kept: null, note: '', at: now }), shot: true };
+      await store.setJSON('reviews', all);
+      return json({ ok: true, review: all[id] });
     } else if (action === 'scen') {
       // como salieron los escenarios A y B del plan, uno por dia y mercado
       const k = str(body.date, 10) + ':' + str(body.sym, 12).toUpperCase().replace(/[^A-Z0-9]/g, '');

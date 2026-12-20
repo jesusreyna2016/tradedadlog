@@ -747,7 +747,7 @@ function renderJournal() {
     </div>
     <div class="card" style="margin-top:18px" id="detail">${sel ? detailHTML(sel, fichas, reviews) : `<div class="ch"><h2>${ic('notebook-pen')}${l.detailT}</h2></div><p class="mute">${l.pickTrade}</p>`}</div>`}`;
   bindReview(sel);
-  if (sel) mountReplay(sel, matchFicha(sel, fichas));
+  if (sel) { mountReplay(sel, matchFicha(sel, fichas)); mountEntry(sel); mountShot(sel); }
 }
 function tradeRow(x, fichas, reviews) {
   const l = t();
@@ -780,8 +780,11 @@ function detailHTML(x, fichas, reviews) {
       <div><span class="small">${l.emotion}</span><div class="faces" role="group" aria-label="${l.emotion}" style="margin-top:6px">${Object.keys(EMO_ICON).map((k) => `<button type="button" data-emo="${k}" aria-pressed="${r.emotion === k}" aria-label="${l.emotions[k]}" title="${l.emotions[k]}">${ic(EMO_ICON[k])}</button>`).join('')}</div></div>
       <div><span class="small">${l.kept}</span><div class="yn" style="margin-top:6px"><button type="button" data-kept="yes" aria-pressed="${r.kept === true}">${l.yes}</button><button type="button" data-kept="no" aria-pressed="${r.kept === false}">${l.no}</button></div></div>
       <label>${l.oneLine}<textarea name="note" maxlength="500">${esc(r.note || '')}</textarea></label>
+      <div><span class="small">${l.shotT}</span><div class="shot" id="shotBox">${r.shot ? `<span class="small">${l.replayLoading}</span>` : ''}</div>
+        <label class="btn sm ghost" style="margin-top:6px">${ic('log-in')}${r.shot ? l.shotChange : l.shotAdd}<input type="file" accept="image/*" id="shotIn" hidden></label>${r.shot ? ` <button type="button" class="btn sm ghost" data-act="shotDel">${l.shotDel}</button>` : ''}</div>
       <div class="gatefoot"><button type="submit" class="btn gold">${ic('circle-check')}${l.saveReview}</button></div>
     </form></div>
+   <div class="entryctx" id="entryCtx" style="margin-top:12px"><p class="small" style="margin:0"><b>${l.ecT}</b> ${l.replayLoading}</p></div>
    <div style="margin-top:14px"><div class="row"><span class="small">${l.replayT}</span><button type="button" class="btn sm" data-act="replay" disabled>${ic('play')}${l.replay}</button></div>
     <div class="lw" id="replay" style="margin-top:8px"><span class="lg">${l.replayLoading}</span></div>
     <p class="note" style="margin:6px 0 0">${l.replayNote}</p></div>`;
@@ -790,6 +793,17 @@ const draft = { emotion: '', kept: null };
 function bindReview(sel) {
   const form = $('#rform');
   if (!form || !sel) return;
+  const fin = $('#shotIn');
+  if (fin) fin.addEventListener('change', async () => {
+    const f = fin.files && fin.files[0];
+    if (!f) return;
+    let data;
+    try { data = await shrinkImage(f); } catch { toast(t().saveFail); return; }
+    if (data.length > 800000) { toast(t().shotBig); return; }
+    await saveShot(sel, data);
+  });
+  const del = form.querySelector('[data-act=shotDel]');
+  if (del) del.addEventListener('click', () => saveShot(sel, ''));
   const r = (S.data.reviews || {})[sel.id] || {};
   draft.emotion = r.emotion || ''; draft.kept = r.kept === undefined ? null : r.kept;
   form.addEventListener('click', (e) => {
@@ -808,6 +822,69 @@ function bindReview(sel) {
       renderJournal();
     } catch { toast(t().saveFail); }
   });
+}
+
+// ---------- lo que marcaban tus indicadores al entrar ----------
+async function mountEntry(tr) {
+  const el = $('#entryCtx');
+  if (!el || !tr.openedAt) return;
+  let ctx = null;
+  try { ctx = (await api('entry', { query: `&fam=${encodeURIComponent(tr.fam)}&t=${tr.openedAt}` })).ctx; } catch { ctx = null; }
+  if (!el.isConnected) return;
+  const l = t();
+  if (!ctx) { el.innerHTML = `<p class="small mute" style="margin:0"><b>${l.ecT}</b> ${l.ecNone}</p>`; return; }
+  const a = ctx.at || {}, out = [];
+  if (ctx.vote) out.push(l.ecBias(l.bDir[ctx.vote.dir], (ctx.vote.score > 0 ? '+' : '') + ctx.vote.score, (tr.side === 'long' && ctx.vote.dir === 'SHORT') || (tr.side === 'short' && ctx.vote.dir === 'LONG')));
+  if (a.vwap != null && a.c != null) out.push(l.ecVwap(px(Math.abs(a.c - a.vwap)), a.c >= a.vwap));
+  if (a.ema20 != null && a.ema50 != null) out.push(l.ecCloud(a.ema20 > a.ema50));
+  const lv = ['pdh', 'pdl', 'onh', 'onl', 'asH', 'asL', 'ibh', 'ibl', 'do'].filter((k) => a[k] != null).map((k) => ({ k, d: a.c - a[k] })).sort((x, y) => Math.abs(x.d) - Math.abs(y.d))[0];
+  if (lv && a.atr5) out.push(l.ecLevel(LV(lv.k), px(Math.abs(lv.d)), lv.d >= 0, Math.abs(lv.d) <= a.atr5));
+  if (a.chopIdx != null) out.push(l.ecChop(Math.round(a.chopIdx)));
+  if (a.stretchAtr != null) out.push(l.ecStretch((+a.stretchAtr).toFixed(1)));
+  if (a.vix != null) out.push(l.ecVix(px(a.vix)));
+  out.push(ctx.zone ? l.ecZone(ctx.zone.grade || '—', ctx.zone.side === 'short' ? l.short : l.long, px(ctx.zone.lo), px(ctx.zone.hi)) : l.ecNoZone);
+  el.innerHTML = `<p class="small" style="margin:0 0 4px"><b>${l.ecT}</b> ${esc(l.ecAt(chiHM(ctx.barAt + 5 * 60e3)))}</p><ul class="eclist">${out.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
+}
+
+// ---------- captura opcional del trade ----------
+async function mountShot(tr) {
+  const box = $('#shotBox'), r = (S.data.reviews || {})[tr.id];
+  if (!box || !r || !r.shot) return;
+  let j = null;
+  try { j = await api('shot', { query: `&id=${encodeURIComponent(tr.id)}` }); } catch { j = null; }
+  if (!box.isConnected) return;
+  box.innerHTML = j && j.shot && /^data:image\//.test(j.shot.data) ? `<img src="${j.shot.data}" alt="${esc(t().shotAlt)}">` : '';
+}
+// reduce la imagen en la pagina (lado largo 1280 px, JPEG) para que pese poco
+function shrinkImage(file) {
+  return new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onerror = () => rej(new Error('read'));
+    fr.onload = () => {
+      const src = String(fr.result);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const k = Math.min(1, 1280 / Math.max(img.width, img.height));
+          const c = document.createElement('canvas');
+          c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          res(c.toDataURL('image/jpeg', 0.82));
+        } catch { res(src); }
+      };
+      img.onerror = () => res(src);
+      img.src = src;
+    };
+    fr.readAsDataURL(file);
+  });
+}
+async function saveShot(tr, data) {
+  try {
+    const j = await api('shot', { body: { id: tr.id, data } });
+    S.data.reviews = { ...(S.data.reviews || {}), [tr.id]: j.review };
+    toast(data ? t().shotSaved : t().shotGone);
+    renderJournal();
+  } catch (e) { toast(e.code === 'shot-invalid' ? t().shotBig : t().saveFail); }
 }
 
 // ---------- ajustes ----------
@@ -1180,11 +1257,11 @@ async function togglePush() {
 // ================= v3: modos, tarjetas de la demo, progreso =================
 const MODES = ['antes', 'durante', 'despues'];
 const MODE_CARDS = {
-  antes: ['puerta', 'plan', 'estado', 'huella', 'noticias', 'contexto', 'pulso', 'zonas', 'sesgo', 'escenarios', 'rutina', 'reglas', 'movil'],
+  antes: ['puerta', 'plan', 'acuerdo', 'estado', 'huella', 'noticias', 'contexto', 'pulso', 'zonas', 'sesgo', 'escenarios', 'rutina', 'reglas', 'movil'],
   durante: ['ficha', 'huella', 'vivo', 'tudia', 'guardian', 'zonas', 'sesgo', 'noticias', 'tamano', 'dia', 'puerta'],
   despues: ['cierre', 'tudia', 'revdia', 'racha', 'setups', 'pregunta', 'dinero', 'ritual', 'lab', 'salud']
 };
-const CARD_ICON = { contexto: 'scale', pulso: 'chart-line', salud: 'heart-pulse', estado: 'heart-pulse', huella: 'gauge', zonas: 'layers', sesgo: 'compass', escenarios: 'git-branch', rutina: 'calendar-clock', reglas: 'list-checks', movil: 'smartphone', vivo: 'radio', tamano: 'sliders-horizontal', dia: 'sunrise', cierre: 'sunset', revdia: 'search-check', racha: 'flame', setups: 'book-open', pregunta: 'message-circle', dinero: 'piggy-bank', ritual: 'moon-star', lab: 'flask-conical' };
+const CARD_ICON = { acuerdo: 'list-checks', contexto: 'scale', pulso: 'chart-line', salud: 'heart-pulse', estado: 'heart-pulse', huella: 'gauge', zonas: 'layers', sesgo: 'compass', escenarios: 'git-branch', rutina: 'calendar-clock', reglas: 'list-checks', movil: 'smartphone', vivo: 'radio', tamano: 'sliders-horizontal', dia: 'sunrise', cierre: 'sunset', revdia: 'search-check', racha: 'flame', setups: 'book-open', pregunta: 'message-circle', dinero: 'piggy-bank', ritual: 'moon-star', lab: 'flask-conical' };
 const today = () => S.data.today;
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* nada */ } };
@@ -1753,12 +1830,110 @@ function answer(i) {
   if (i === 5) { return l.qAns.dur(l.dur(median(T.filter((x) => x.net > 0).map(durMin))), l.dur(median(T.filter((x) => x.net < 0).map(durMin)))); }
   return l.qUnknown;
 }
-function askText(q) {
-  const s = q.toLowerCase();
-  const map = [[/hora|hour|sesi|session|time/, 0], [/p[eé]rdida|loss|perder|lose/, 1], [/d[ií]a|day|semana|week/, 2], [/comisi|fee/, 3], [/setup/, 4], [/dura|last|long|tiempo/, 5]];
-  const m = map.find(([rx]) => rx.test(s));
-  return m ? answer(m[1]) : t().qUnknown;
+// Preguntas libres: se leen el mercado, el lado, la sesion, el dia, el periodo y la condicion que nombras,
+// y se contesta con tus numeros. No usa IA: todo sale de tus trades de My Funded Perps de los ultimos 62 dias.
+const NORM = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const Q_SYM = [[/\bnq\b|nasdaq|nas100/, 'NQ'], [/s&p|sp500|\bspx\b/, 'ES'], [/\bgc\b|\boro\b|\bgold\b/, 'GC'], [/\bym\b|dow\b/, 'YM'], [/\bcl\b|petroleo|\boil\b|crude/, 'CL'], [/\beth\b|ether/, 'ETH'], [/\bbtc\b|bitcoin/, 'BTC']];
+const Q_DOW = [[/lunes|monday/, 0], [/martes|tuesday/, 1], [/miercoles|wednesday/, 2], [/jueves|thursday/, 3], [/viernes|friday/, 4], [/sabado|saturday/, 5], [/domingo|sunday/, 6]];
+const Q_MON = ['enero|january', 'febrero|february', 'marzo|march', 'abril|april', 'mayo|\bmay\b', 'junio|june', 'julio|july', 'agosto|august', 'septiembre|setiembre|september', 'octubre|october', 'noviembre|november', 'diciembre|december'];
+const Q_EMO = [[/ansios|anxious|nervios/, 'anxious'], [/frustrad|frustrat|enojad|angry/, 'frustrated'], [/tranquil|calm/, 'calm'], [/enfocad|focused/, 'focused']];
+function parseAsk(q) {
+  const s = NORM(q), f = {}, d = [];
+  // 'es' es tambien una palabra comun: el ES cuenta escrito en mayusculas o despues de en, in o de
+  const sym = Q_SYM.find(([rx]) => rx.test(s)); if (sym) f.fam = sym[1];
+  else if (/\bES\b/.test(q) || /\b(en|in|del|de|on) es\b/i.test(q)) f.fam = 'ES';
+  if (/\b(largo|largos|compra|compras|long|longs|buy|buys)\b/.test(s)) f.side = 'long';
+  else if (/\b(corto|cortos|venta|ventas|short|shorts|sell|sells)\b/.test(s)) f.side = 'short';
+  if (/\basia\b|de noche|en la noche|at night|overnight/.test(s)) f.sess = 'asia';
+  else if (/londres|london/.test(s)) f.sess = 'london';
+  else if (/manana de ny|ny manana|apertura de ny|ny open|ny morning|morning/.test(s)) f.sess = 'nyam';
+  else if (/tarde|afternoon|ny pm/.test(s)) f.sess = 'nypm';
+  const dw = Q_DOW.find(([rx]) => rx.test(s)); if (dw) f.dow = dw[1];
+  const td = today();
+  if (/\bhoy\b|\btoday\b/.test(s)) f.from = f.to = td;
+  else if (/\bayer\b|yesterday/.test(s)) f.from = f.to = addDays(td, -1);
+  else if (/semana pasada|last week/.test(s)) { f.from = addDays(mondayOf(td), -7); f.to = addDays(mondayOf(td), -1); }
+  else if (/esta semana|this week|en la semana/.test(s)) { f.from = mondayOf(td); f.to = td; }
+  else if (/mes pasado|last month/.test(s)) { const m0 = td.slice(0, 7) + '-01'; f.to = addDays(m0, -1); f.from = f.to.slice(0, 7) + '-01'; }
+  else if (/este mes|this month/.test(s)) { f.from = td.slice(0, 7) + '-01'; f.to = td; }
+  else {
+    const nd = s.match(/(ultimos|last)\s+(\d{1,2})\s+(dias|days)/); if (nd) { f.from = addDays(td, -(+nd[2] - 1)); f.to = td; }
+    const mi = Q_MON.findIndex((rx) => new RegExp(rx).test(s));
+    if (!nd && mi >= 0) { const y = +td.slice(0, 4) - (mi + 1 > +td.slice(5, 7) ? 1 : 0); f.from = `${y}-${String(mi + 1).padStart(2, '0')}-01`; f.to = addDays(`${mi === 11 ? y + 1 : y}-${String(mi === 11 ? 1 : mi + 2).padStart(2, '0')}-01`, -1); }
+  }
+  if (/despues de (una |un )?(perdida|stop)|tras (una )?perdida|after a loss|after losing/.test(s)) f.afterLoss = true;
+  if (/sin ficha|without (a )?ticket/.test(s)) f.ficha = false; else if (/con ficha|with (a )?ticket/.test(s)) f.ficha = true;
+  if (/improvis/.test(s)) f.improv = true;
+  const em = Q_EMO.find(([rx]) => rx.test(s)); if (em) f.emo = em[1];
+  const st = setupStats().find((x) => x.name && s.includes(NORM(x.name))); if (st) f.setup = st.name;
+  const dm = s.match(/(mas|more|menos|less) (de|than) (\d{1,4}) ?(min|minutos|minutes)/); if (dm) { f.durOp = /mas|more/.test(dm[1]) ? '>' : '<'; f.durMin = +dm[3]; }
+  // que quieres saber
+  let what = 'summary';
+  if (/comision|fee/.test(s)) what = 'fees';
+  else if (/racha|streak|seguidas|in a row/.test(s)) what = 'streak';
+  else if (/dura|duracion|how long|cuanto tiempo/.test(s)) what = 'dur';
+  else if (/\bmejor\b|\bbest\b/.test(s)) what = 'best';
+  else if (/\bpeor\b|\bworst\b/.test(s)) what = 'worst';
+  else if (/porcentaje|win ?rate|acierto|cuantas (gane|veces gane)|how often/.test(s)) what = 'win';
+  else if (/cuantos trades|how many/.test(s)) what = 'count';
+  else if (/cuanto (gane|perdi|llevo|voy)|how much|neto|\bnet\b|p&l|pnl/.test(s)) what = 'net';
+  const by = /\bdia|\bday|semana de la semana|weekday/.test(s) ? 'dow' : /hora|sesion|session|hour|time of day/.test(s) ? 'sess' : /setup/.test(s) ? 'setup' : /mercado|simbolo|market|symbol|instrument/.test(s) ? 'fam' : 'trade';
+  return { f, what, by };
 }
+const fmtDay = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString(S.lang === 'en' ? 'en-US' : 'es-MX', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+function askFree(q) {
+  const l = t(), A = l.qf, { f, what, by } = parseAsk(q);
+  const all = allTrades().slice().sort((a, b) => a.openedAt - b.openedAt);
+  const fichas = allFichas(), rv = S.data.reviews || {};
+  const T = all.filter((x, i) => {
+    const day = chiDate(x.openedAt);
+    if (f.fam && x.fam !== f.fam) return false;
+    if (f.side && x.side !== f.side) return false;
+    if (f.sess && sessOf(x.openedAt) !== f.sess) return false;
+    if (f.dow != null && (new Date(day + 'T12:00:00Z').getUTCDay() + 6) % 7 !== f.dow) return false;
+    if (f.from && (day < f.from || day > f.to)) return false;
+    if (f.afterLoss && !all.slice(0, i).some((y) => y.net < 0 && x.openedAt - y.closedAt >= 0 && x.openedAt - y.closedAt < 30 * 60e3)) return false;
+    const fi = matchFicha(x, fichas);
+    if (f.ficha === true && !fi) return false;
+    if (f.ficha === false && fi) return false;
+    if (f.improv && !(fi && fi.improv)) return false;
+    if (f.emo && !(rv[x.id] && rv[x.id].emotion === f.emo)) return false;
+    if (f.setup && NORM((rv[x.id] && rv[x.id].setup) || (fi && fi.setup)) !== NORM(f.setup)) return false;
+    if (f.durOp && !(f.durOp === '>' ? durMin(x) > f.durMin : durMin(x) < f.durMin)) return false;
+    return true;
+  });
+  const parts = [];
+  if (f.fam) parts.push(A.dFam(f.fam));
+  if (f.side) parts.push(f.side === 'long' ? A.dLong : A.dShort);
+  if (f.sess) parts.push(A.dSess(l.cutSess[f.sess]));
+  if (f.dow != null) parts.push(A.dDow(l.wd[f.dow]));
+  if (f.from) parts.push(f.from === f.to ? A.dDay(fmtDay(f.from)) : A.dRange(fmtDay(f.from), fmtDay(f.to)));
+  if (f.afterLoss) parts.push(A.dAfterLoss);
+  if (f.ficha === true) parts.push(A.dFicha); if (f.ficha === false) parts.push(A.dNoFicha);
+  if (f.improv) parts.push(A.dImprov);
+  if (f.emo) parts.push(A.dEmo(l.emotions[f.emo].toLowerCase()));
+  if (f.setup) parts.push(A.dSetup(f.setup));
+  if (f.durOp) parts.push(A.dDur(f.durOp === '>', f.durMin));
+  const desc = parts.length ? parts.join(', ') : A.dAll;
+  if (!T.length) return A.none(desc);
+  const W = T.filter((x) => x.net > 0), Lo = T.filter((x) => x.net < 0);
+  const avg = (a) => (a.length ? netOf(a) / a.length : 0);
+  if (what === 'fees') return A.fees(desc, money(T.reduce((a, x) => a + (x.fees || 0), 0), false), T.length);
+  if (what === 'count') return A.count(desc, T.length);
+  if (what === 'win') return A.win(desc, winOf(T), T.length);
+  if (what === 'net') return A.net(desc, money(netOf(T)), T.length);
+  if (what === 'dur') return A.dur(desc, l.dur(median(W.map(durMin))), l.dur(median(Lo.map(durMin))));
+  if (what === 'streak') { let m = 0, c = 0; for (const x of T) { c = x.net < 0 ? c + 1 : 0; m = Math.max(m, c); } return A.streak(desc, m); }
+  if (what === 'best' || what === 'worst') {
+    const key = by === 'dow' ? (x) => l.wd[(new Date(chiDate(x.openedAt) + 'T12:00:00Z').getUTCDay() + 6) % 7] : by === 'sess' ? (x) => l.cutSess[sessOf(x.openedAt)] : by === 'fam' ? (x) => x.fam : by === 'setup' ? (x) => (rv[x.id] && rv[x.id].setup) || ((matchFicha(x, fichas) || {}).setup) || '' : null;
+    if (!key) { const x = T.slice().sort((a, b) => (what === 'best' ? b.net - a.net : a.net - b.net))[0]; return A.oneTrade(what === 'best', desc, x.fam, x.side === 'long' ? l.long : l.short, fmtDay(chiDate(x.openedAt)), chiHM(x.openedAt), money(x.net)); }
+    const g = {}; for (const x of T) { const k = key(x); if (k) (g[k] ||= []).push(x); }
+    const r = Object.entries(g).map(([k, a]) => [k, netOf(a), a.length]).sort((a, b) => (what === 'best' ? b[1] - a[1] : a[1] - b[1]))[0];
+    return r ? A.group(what === 'best', desc, r[0], money(r[1]), r[2]) : A.none(desc);
+  }
+  return A.summary(desc, T.length, money(netOf(T)), winOf(T), money(avg(W), false), money(-avg(Lo), false), money(T.reduce((a, x) => a + (x.fees || 0), 0), false));
+}
+function askText(q) { return allTrades().length < 5 ? t().qNoData : askFree(q); }
 function preguntaCard() {
   const l = t();
   return card('pregunta', `<p class="small" style="margin:0">${l.qP}</p><div class="seg">${l.qList.map((q, i) => `<button type="button" data-q="${i}">${esc(q)}</button>`).join('')}</div>
@@ -1877,6 +2052,19 @@ function saludCard() {
     <span class="small">${l.hsNote}</span>`);
 }
 
+// ---------- acuerdo del Coach ----------
+S.coach = undefined;
+async function loadCoach() { try { S.coach = await api('coach'); } catch { S.coach = null; } }
+function acuerdoCard() {
+  const l = t();
+  if (S.coach === undefined) { S.coach = null; loadCoach().then(() => { if (S.view === 'inicio') renderHome(); }); }
+  const c = S.coach || {}, rv = c.coach && c.coach.lastReview;
+  if (!c.agreement) return card('acuerdo', `<p class="mute">${S.coach === null ? l.replayLoading : l.acNone}</p>`);
+  return card('acuerdo', `<p style="margin:0;font-size:15.5px;line-height:1.5">${esc(c.agreement)}</p>
+    ${rv && rv.date ? `<p class="small" style="margin:6px 0 0">${esc(l.acFrom(rv.date))}</p>` : ''}
+    ${c.reviewUrl ? `<div class="gatefoot"><a class="btn sm ghost" href="${esc(c.reviewUrl)}" target="_blank" rel="noopener">${ic('book-open')}${l.acOpen}</a></div>` : ''}`, { w2: true });
+}
+
 // ---------- lab dentro de la web ----------
 S.lab = undefined;
 async function loadLab() { try { S.lab = (await api('lab')).lab || null; } catch { S.lab = null; } }
@@ -1901,7 +2089,7 @@ const CARD_FN = {
   puerta: (lead) => gateCard(lead), plan: (lead) => planCard(lead), ficha: (lead) => fichaCard(lead), tudia: () => dayCard(), guardian: () => guardCard(), noticias: () => newsCard(),
   estado: estadoCard, huella: huellaCard, zonas: zonasCard, sesgo: sesgoCard, escenarios: escenariosCard, rutina: rutinaCard, reglas: reglasCard, movil: movilCard,
   vivo: vivoCard, tamano: tamanoCard, dia: diaCard, cierre: cierreCard, revdia: revdiaCard, racha: rachaCard, setups: setupsCard, pregunta: preguntaCard,
-  dinero: dineroCard, ritual: ritualCard, lab: labCard, contexto: contextoCard, pulso: pulsoCard, salud: saludCard
+  dinero: dineroCard, ritual: ritualCard, lab: labCard, contexto: contextoCard, pulso: pulsoCard, salud: saludCard, acuerdo: acuerdoCard
 };
 function leadOf(mode) {
   if (mode === 'antes') return S.data.day.gate.openAt ? 'plan' : 'puerta';

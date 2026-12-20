@@ -115,3 +115,6 @@ details.more summary{cursor:pointer;color:var(--gold2);font-size:13.5px;min-heig
 .ptable{width:100%;border-collapse:collapse;font-size:13.5px}
 .ptable th{text-align:left;font-weight:600;color:var(--ink2);padding:4px 6px;border-bottom:1px solid var(--line2)}
 .ptable td{padding:6px;border-bottom:1px solid var(--line2);white-space:nowrap}
+/* journal: captura, contexto al entrar */
+.shot img{display:block;max-width:100%;border-radius:10px;border:1px solid var(--line2);margin-top:6px}
+.eclist{margin:0;padding-left:18px;display:grid;gap:3px;font-size:13.5px;color:var(--ink2)}
