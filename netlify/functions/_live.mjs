@@ -35,53 +35,58 @@ const chicago = (ms) => {
 };
 const $ = (v) => '$' + Math.abs(+v || 0).toFixed(0);
 
-// Mensajes en lenguaje simple
+// Mensajes en lenguaje simple, con el tono de TDL Command: claros y tranquilos, sin regaños.
+// Los de riesgo real (sin stop, tamaño, margen) dicen el dato y el paso, sin rodeos.
 const M = {
   noPlan: (l, acc, fam, side, hm) => l === 'en'
-    ? { title: `${fam}: you entered without a plan`, body: `${acc}: ${side} at ${hm}. Write in Mi Mesa why you entered. Did you place the stop?` }
-    : { title: `${fam}: entraste sin plan`, body: `${acc}: ${side === 'long' ? 'compra' : 'venta'} a las ${hm}. Escribe en Mi Mesa por qué entraste. ¿Pusiste el stop?` },
+    ? { title: `${fam}: a trade without a ticket`, body: `${acc}: ${side} at ${hm}. Check that your stop is in, and jot down in TDL Command why you entered.` }
+    : { title: `${fam}: un trade sin ficha`, body: `${acc}: ${side === 'long' ? 'compra' : 'venta'} a las ${hm}. Revisa que tu stop esté puesto y anota en TDL Command por qué entraste.` },
   revenge: (l, acc, fam, mins) => l === 'en'
-    ? { title: `${fam}: this looks like revenge`, body: `${acc}: you entered ${mins} min after a loss, before your break ended. Protect it or close it, and step away.` }
-    : { title: `${fam}: esto parece revancha`, body: `${acc}: entraste ${mins} min después de perder, antes de que terminara tu pausa. Protégelo o ciérralo, y aléjate.` },
+    ? { title: `${fam}: you entered during your break`, body: `${acc}: ${mins} min after a loss. Breathe, protect the trade with your stop, and take the rest of your break.` }
+    : { title: `${fam}: entraste durante tu pausa`, body: `${acc}: ${mins} min después de una pérdida. Respira, protege el trade con tu stop y tómate el resto de la pausa.` },
   noStop: (l, acc, fam, room) => l === 'en'
-    ? { title: `${fam}: open trade WITHOUT a stop`, body: `${acc}: place your stop now.${room != null ? ` You have ${$(room)} left before losing the account.` : ''}` }
-    : { title: `${fam}: trade abierto SIN stop`, body: `${acc}: pon tu stop ya.${room != null ? ` Te quedan ${$(room)} antes de perder la cuenta.` : ''}` },
+    ? { title: `${fam}: your trade has no stop`, body: `${acc}: place your stop now so the account is protected.${room != null ? ` There is ${$(room)} left before the account limit.` : ''}` }
+    : { title: `${fam}: tu trade no tiene stop`, body: `${acc}: pon tu stop ahora para proteger la cuenta.${room != null ? ` Quedan ${$(room)} antes del límite de la cuenta.` : ''}` },
   loss: (l, acc, fam, pnl, until) => l === 'en'
-    ? { title: `Loss of ${$(pnl)}: break until ${until}`, body: `${acc} · ${fam}. Get up from the chair and use the break to review the trade in Mi Mesa.` }
-    : { title: `Pérdida de ${$(pnl)}: pausa hasta las ${until}`, body: `${acc} · ${fam}. Levántate de la silla y usa la pausa para revisar el trade en Mi Mesa.` },
+    ? { title: `Break until ${until}`, body: `${acc} · ${fam} closed ${$(pnl)} down. Step away from the screen for a bit; the next trade can wait.` }
+    : { title: `Pausa hasta las ${until}`, body: `${acc} · ${fam} cerró ${$(pnl)} abajo. Aléjate un rato de la pantalla; el siguiente trade puede esperar.` },
   low: (l, acc, kind, room) => l === 'en'
-    ? { title: `${acc}: only ${$(room)} left`, body: kind === 'daily' ? 'Your daily loss limit is close. One more loss could end the day for this account.' : 'You are close to losing this account. Trade small or stop.' }
-    : { title: `${acc}: solo te quedan ${$(room)}`, body: kind === 'daily' ? 'Estás cerca del límite de pérdida del día. Una pérdida más puede cerrar el día en esta cuenta.' : 'Estás cerca de perder esta cuenta. Opera muy pequeño o detente.' },
+    ? { title: `${acc}: ${$(room)} of room left`, body: kind === 'daily' ? 'You are close to the daily limit. You have done enough for today.' : 'You are close to the account limit. If you trade, go very small, or call it a day.' }
+    : { title: `${acc}: quedan ${$(room)} de margen`, body: kind === 'daily' ? 'Estás cerca del límite del día. Por hoy ya hiciste suficiente.' : 'Estás cerca del límite de la cuenta. Si operas, que sea muy pequeño, o deja el día aquí.' },
   bigSize: (l, acc, fam, x, move) => l === 'en'
-    ? { title: `${fam}: position too big (${x}x your account)`, body: `${acc}: ${move != null ? `a ${move}% move against you loses the account. ` : ''}Reduce it now.` }
-    : { title: `${fam}: posición demasiado grande (${x} veces tu cuenta)`, body: `${acc}: ${move != null ? `un movimiento de ${move}% en contra y pierdes la cuenta. ` : ''}Redúcela ya.` },
+    ? { title: `${fam}: position ${x}x your account`, body: `${acc}: ${move != null ? `a ${move}% move against you reaches the account limit. ` : ''}Reduce it to your size.` }
+    : { title: `${fam}: posición de ${x} veces tu cuenta`, body: `${acc}: ${move != null ? `un movimiento de ${move}% en contra llega al límite de la cuenta. ` : ''}Bájala a tu tamaño.` },
   fees: (l, total, cap) => l === 'en'
-    ? { title: `You paid ${$(total)} in fees today`, body: `That is past your ${$(cap)} limit. Every extra trade starts in the red: stop for today.` }
-    : { title: `Hoy llevas ${$(total)} en comisiones`, body: `Pasaste tu límite de ${$(cap)}. Cada trade extra empieza perdiendo: para por hoy.` },
+    ? { title: `${$(total)} in fees today`, body: `That is past your ${$(cap)} limit. Each extra trade starts behind, so today is a good day to stop.` }
+    : { title: `Hoy van ${$(total)} en comisiones`, body: `Pasaste tu límite de ${$(cap)}. Cada trade extra empieza abajo, así que hoy es buen día para parar.` },
   inactive: (l, acc, days) => l === 'en'
-    ? { title: `${acc}: ${days <= 0 ? 'inactivity limit today' : `${days} day(s) before inactivity`}`, body: 'MyFundedPerps closes accounts that do not trade for too long. If you want to keep it, place one small trade with a plan.' }
-    : { title: `${acc}: ${days <= 0 ? 'hoy vence por inactividad' : `${days} día(s) para perderla por inactividad`}`, body: 'MyFundedPerps cierra las cuentas que pasan mucho tiempo sin operar. Si quieres conservarla, haz un trade pequeño y con plan.' },
+    ? { title: `${acc}: ${days <= 0 ? 'inactivity limit today' : `${days} day(s) before inactivity`}`, body: 'MyFundedPerps closes accounts that go too long without trading. To keep it, one small trade with a plan is enough.' }
+    : { title: `${acc}: ${days <= 0 ? 'hoy vence por inactividad' : `${days} día(s) para la regla de inactividad`}`, body: 'MyFundedPerps cierra las cuentas que pasan mucho tiempo sin operar. Para conservarla basta un trade pequeño y con plan.' },
   lost: (l, acc, h) => l === 'en'
-    ? { title: `You lost ${acc}`, body: `Take a ${h} h break before trading again. Go to Mi Mesa and write what killed it.` }
-    : { title: `Perdiste ${acc}`, body: `Toma una pausa de ${h} h antes de volver a operar. Entra a Mi Mesa y escribe qué la mató.` },
+    ? { title: `${acc} closed`, body: `Take a ${h} h break before trading again. When you are ready, write in TDL Command what happened.` }
+    : { title: `Se cerró ${acc}`, body: `Tómate una pausa de ${h} h antes de volver a operar. Cuando estés listo, anota en TDL Command qué pasó.` },
   afterLost: (l, acc, fam, h) => l === 'en'
-    ? { title: `${fam}: you are trading right after losing an account`, body: `${acc}: your ${h} h break is not over. This is how accounts die one after another. Close it or protect it.` }
-    : { title: `${fam}: estás operando justo después de perder una cuenta`, body: `${acc}: tu pausa de ${h} h no ha terminado. Así se pierden las cuentas una tras otra. Ciérralo o protégelo.` },
+    ? { title: `${fam}: your ${h} h break is still on`, body: `${acc}: you lost an account a little while ago. Protect this trade with your stop and give yourself the rest of the break.` }
+    : { title: `${fam}: tu pausa de ${h} h sigue en pie`, body: `${acc}: hace poco se cerró una cuenta. Protege este trade con tu stop y date el resto de la pausa.` },
+  // huella de riesgo: un solo aviso que junta lo que pesa en este trade
+  huella: (l, acc, fam, score, why) => l === 'en'
+    ? { title: `${fam}: risk footprint ${score}/100`, body: `${acc}: this trade looks like the ones that have cost you (${why.en.join(', ')}). Check your stop and your plan.` }
+    : { title: `${fam}: huella de riesgo ${score}/100`, body: `${acc}: este trade se parece a los que te han costado (${why.es.join(', ')}). Revisa tu stop y tu plan.` },
   week: (l, w) => l === 'en'
-    ? { title: `Your week: ${w.net < 0 ? '-' : '+'}${$(w.net)} after fees`, body: `${w.n} trades · fees ${$(w.fees)} · ${w.noPlan} without a plan · ${w.big} too big · ${w.lost} account(s) lost. Next week, only one goal: ${w.goal.en}.` }
-    : { title: `Tu semana: ${w.net < 0 ? '-' : '+'}${$(w.net)} después de comisiones`, body: `${w.n} trades · comisiones ${$(w.fees)} · ${w.noPlan} sin plan · ${w.big} muy grandes · ${w.lost} cuenta(s) perdida(s). La próxima semana, una sola meta: ${w.goal.es}.` },
+    ? { title: `Your week: ${w.net < 0 ? '-' : '+'}${$(w.net)} after fees`, body: `${w.n} trades · fees ${$(w.fees)} · ${w.noPlan} without a ticket · ${w.big} too big · ${w.lost} account(s) closed. One goal for next week: ${w.goal.en}.` }
+    : { title: `Tu semana: ${w.net < 0 ? '-' : '+'}${$(w.net)} después de comisiones`, body: `${w.n} trades · comisiones ${$(w.fees)} · ${w.noPlan} sin ficha · ${w.big} muy grandes · ${w.lost} cuenta(s) cerrada(s). Una meta para la próxima semana: ${w.goal.es}.` },
   test: (l) => l === 'en'
-    ? { title: 'Mi Mesa: test alert', body: 'If you can read this, alerts reach your phone.' }
-    : { title: 'Mi Mesa: aviso de prueba', body: 'Si lees esto, los avisos llegan a tu teléfono.' },
+    ? { title: 'TDL Command: test alert', body: 'If you can read this, alerts reach your phone.' }
+    : { title: 'TDL Command: aviso de prueba', body: 'Si lees esto, los avisos llegan a tu teléfono.' },
   windowEnd: (l, open) => l === 'en'
-    ? { title: 'Your trading hours are over', body: open ? 'You still have an open trade: manage it with your plan and close the platform.' : 'Close the platform and go to the Mi Mesa journal.' }
-    : { title: 'Se acabó tu horario de trading', body: open ? 'Todavía tienes un trade abierto: manéjalo con tu plan y cierra la plataforma.' : 'Cierra la plataforma y ve al journal de Mi Mesa.' }
+    ? { title: 'Your trading hours are over', body: open ? 'You still have an open trade: manage it with your plan, then close the platform.' : 'Close the platform. Your trades are waiting in the TDL Command journal.' }
+    : { title: 'Terminó tu horario de trading', body: open ? 'Todavía tienes un trade abierto: manéjalo con tu plan y luego cierra la plataforma.' : 'Cierra la plataforma. Tus trades te esperan en el journal de TDL Command.' }
 };
 
 // Trader OS (Fase 3): los nudges de conducta tambien entran al stream del cerebro
 // (store Blobs 'tos', events:<dia>), para que el Coach los vea en vivo y la review
 // los lea. Dedup por tag/dia para no spamear (el aviso ya se dedup por estado).
-const TOS_COACH_EV = { rev: 'REVENGE', nostop: 'NO_STOP', noplan: 'NO_PLAN', size: 'OVERSIZE', loss: 'LOSS', afterlost: 'AFTER_LOST', lost: 'LOST_ACCOUNT' };
+const TOS_COACH_EV = { huella: 'RISK_FOOTPRINT', rev: 'REVENGE', nostop: 'NO_STOP', noplan: 'NO_PLAN', size: 'OVERSIZE', loss: 'LOSS', afterlost: 'AFTER_LOST', lost: 'LOST_ACCOUNT' };
 async function tosNudge(tag, msg) {
   const ev = TOS_COACH_EV[String(tag || '').split('-')[0]];
   if (!ev) return;
@@ -95,6 +100,21 @@ async function tosNudge(tag, msg) {
     text: (msg && (msg.title || msg.body)) || ev, receivedAt: new Date().toISOString() });
   if (logArr.length > 2000) logArr = logArr.slice(-2000);
   await store.setJSON(key, logArr);
+}
+
+// Solo lo que sirve de cada regla de MFP: id, nombre, parametros y lo que traiga de avance.
+// Sin texto largo, para no inflar el snapshot.
+export function slimRules(list) {
+  if (!Array.isArray(list)) return [];
+  const scal = (v) => (typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && v.length <= 60));
+  const pick = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([, v]) => scal(v)).slice(0, 12)) : undefined);
+  return list.slice(0, 20).map((r) => ({
+    id: String(r && r.id || '').slice(0, 60),
+    name: typeof (r && (r.name || r.title)) === 'string' ? String(r.name || r.title).slice(0, 80) : null,
+    parameters: pick(r && r.parameters) || null,
+    status: pick(r && (r.status && typeof r.status === 'object' ? r.status : r.progress)) || (typeof (r && r.status) === 'string' ? { state: r.status } : null),
+    ...Object.fromEntries(Object.entries(r || {}).filter(([k, v]) => !['id', 'name', 'title', 'parameters', 'status', 'progress', 'description'].includes(k) && scal(v)).slice(0, 8))
+  })).filter((r) => r.id);
 }
 
 export async function notify(msg, tag) {
@@ -167,6 +187,8 @@ export async function runLive(nowMs = Date.now()) {
   const risk = { ...((prevSnap && prevSnap.risk) || {}) };
   const open = { ...((prevSnap && prevSnap.open) || {}) };
   const inactivity = { ...((prevSnap && prevSnap.inactivity) || {}) };
+  // reglas de cada cuenta tal como las da MFP (consistencia, limites...), para el guardian
+  const rulesBy = { ...((prevSnap && prevSnap.rules) || {}) };
   const seenPos = new Set();
   const polled = new Set();   // cuentas cuyas posiciones se pidieron en esta corrida
   const openAll = [];
@@ -240,6 +262,7 @@ export async function runLive(nowMs = Date.now()) {
         }
         const pol = cp.pol, lastAt = cp.lastAt;
         policyById[a.id] = pol;
+        rulesBy[a.id] = slimRules(pol.account_rules);
         const rule = (pol.account_rules || []).find((x) => x.id === (a.stage === 'funded' ? 'funded-inactivity' : 'evaluation-inactivity'));
         const limitDays = rule?.parameters?.days || null;
         const last = Math.max(lastAt || 0, ...pos.map((p) => p.opened_at || 0), a.created_at || 0);
@@ -264,17 +287,32 @@ export async function runLive(nowMs = Date.now()) {
         let k = st.positions[p.id];
         if (!k) {
           k = st.positions[p.id] = { acct: a.id, name, fam, side: p.side, openedAt: p.opened_at, stopWarned: false };
+          const prevOpenAt = st.lastOpenAt || 0;
+          st.lastOpenAt = Math.max(prevOpenAt, +p.opened_at || 0);
           // posicion nueva: ¿habia plan? ¿es revancha? (con la cadencia nueva se puede ver hasta un barrido tarde)
           if (!st.firstRun && nowMs - p.opened_at < 30 * 60e3) {
             const sinceLoss = st.lastLoss[a.id] ? p.opened_at - st.lastLoss[a.id] : Infinity;
-            if (sinceLoss >= 0 && sinceLoss < cooldown) { st.week.revenge++; await notify(M.revenge(lang, name, fam, Math.round(sinceLoss / 60e3)), 'rev-' + p.id); log.push(name + ' revancha'); }
+            // huella de riesgo, con los mismos factores y pesos que la tarjeta de la web
+            const hf = [];
+            const hfTxt = { lost: ['perdiste una cuenta hoy', 'you lost an account today'], loss: ['perdiste hace menos de 30 min', 'you lost less than 30 min ago'], asia: ['sesión de Asia o de noche', 'Asia or night session'], fast: ['otro trade hace menos de 10 min', 'another trade less than 10 min ago'], noplan: ['sin ficha', 'no ticket'] };
+            if (st.lostAt && chicago(st.lostAt).date === chicago(p.opened_at).date) hf.push(['lost', 30]);
+            if (sinceLoss >= 0 && sinceLoss < 30 * 60e3) hf.push(['loss', 20]);
+            const cm = chicago(p.opened_at).min;
+            if (cm >= 17 * 60 || cm < 2 * 60) hf.push(['asia', 15]);
+            if (prevOpenAt && p.opened_at - prevOpenAt >= 0 && p.opened_at - prevOpenAt < 10 * 60e3) hf.push(['fast', 10]);
+            const plan = plans.find((x) => x.fam === fam && x.side === p.side && x.status !== 'cancelada' && (!x.acct || x.acct === a.id || x.acct === a.account_number) &&
+              p.opened_at >= x.ts - 3 * 60e3 && p.opened_at <= x.ts + matchWin);
+            if (!plan) hf.push(['noplan', 10]);
+            const hScore = Math.min(100, hf.reduce((t, x) => t + x[1], 0));
+            // con huella alta llega un solo aviso que junta los motivos, en lugar de uno por motivo
+            const together = hScore >= 50;
+            if (together) { await notify(M.huella(lang, name, fam, hScore, { es: hf.map((x) => hfTxt[x[0]][0]), en: hf.map((x) => hfTxt[x[0]][1]) }), 'huella-' + p.id); log.push(name + ' huella ' + hScore); }
+            if (sinceLoss >= 0 && sinceLoss < cooldown) { st.week.revenge++; if (!together) await notify(M.revenge(lang, name, fam, Math.round(sinceLoss / 60e3)), 'rev-' + p.id); log.push(name + ' revancha'); }
             if (sinceLoss >= 0 && sinceLoss < bcfg.pauseMin * 60e3) await brakeLog({ rule: 'R1', acct: a.id, name, posId: p.id, fam, side: p.side, size: p.size, detail: `${Math.round(sinceLoss / 1000)} s tras la perdida (pausa ${bcfg.pauseMin} min)` });
             const dn = st.dayNet && st.dayNet[a.id];
             if (dn && dn.date === today && dn.net <= -bcfg.dayStopUsd) await brakeLog({ rule: 'DAY_STOP', acct: a.id, name, posId: p.id, fam, side: p.side, size: p.size, detail: `neto del dia ${dn.net.toFixed(0)} <= -${bcfg.dayStopUsd}` });
-            if (lostPause && st.lostAt && p.opened_at - st.lostAt < lostPause && p.opened_at > st.lostAt) { await notify(M.afterLost(lang, name, fam, +cfg.lostPauseH), 'afterlost-' + p.id); log.push(name + ' tras perder cuenta'); }
-            const plan = plans.find((x) => x.fam === fam && x.side === p.side && x.status !== 'cancelada' && (!x.acct || x.acct === a.id || x.acct === a.account_number) &&
-              p.opened_at >= x.ts - 3 * 60e3 && p.opened_at <= x.ts + matchWin);
-            if (!plan) { st.week.noPlan++; await notify(M.noPlan(lang, name, fam, p.side, chicago(p.opened_at).hm), 'noplan-' + p.id); log.push(name + ' sin plan ' + fam); }
+            if (lostPause && st.lostAt && p.opened_at - st.lostAt < lostPause && p.opened_at > st.lostAt) { if (!together) await notify(M.afterLost(lang, name, fam, +cfg.lostPauseH), 'afterlost-' + p.id); log.push(name + ' tras perder cuenta'); }
+            if (!plan) { st.week.noPlan++; if (!together) await notify(M.noPlan(lang, name, fam, p.side, chicago(p.opened_at).hm), 'noplan-' + p.id); log.push(name + ' sin plan ' + fam); }
             // tamaño: cuanto mueve la posicion contra el tamaño de la cuenta
             const notional = Math.abs((+p.size || 0) * (+p.entry_price || 0));
             const x = a.starting_balance ? notional / a.starting_balance : 0;
@@ -417,7 +455,7 @@ export async function runLive(nowMs = Date.now()) {
     updatedAt: nowMs,
     mode, sweptAt: st.lastSweepAt || null,
     accounts: snapAccounts,
-    risk, open, inactivity, payouts: st.payouts || [], week: st.week, lastWeek: st.lastWeek || null, lostAt: st.lostAt || null,
+    risk, open, inactivity, rules: rulesBy, payouts: st.payouts || [], week: st.week, lastWeek: st.lastWeek || null, lostAt: st.lostAt || null,
     mfpBudget: budNow
   });
   return { ok: true, mode, active: snapAccounts.filter((a) => a.status === 'active').length, budget: budNow && { used: budNow.used, cap: budNow.cap }, log };

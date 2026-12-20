@@ -333,6 +333,7 @@ function gateCard(isLead) {
   const done = items.filter(([id]) => g.checks.includes(id)).length;
   const paused = isPaused();
   const lock = newsLock();
+  const fam = familyNow(), pend = pendingReviews();
   return `<div class="card ${isLead ? 'lead' : ''}"><div class="ch"><h2>${ic('door-open')}${l.gateT}</h2>${isLead ? `<span class="now">${t().nowTag}</span>` : ''}</div>
     <p class="small" style="margin:0">${l.gateP}</p>
     <div class="gate">${items.map(([id, h, sub]) => {
@@ -342,7 +343,9 @@ function gateCard(isLead) {
     <div class="prog" aria-hidden="true"><i style="width:${(done / items.length) * 100}%"></i></div>
     ${paused ? `<p class="blocked">${l.gatePaused}</p>` : ''}
     ${lock ? `<p class="blocked">${ic('newspaper')} ${esc(l.newsLockP(lock.title, chiHM(lock.until)))}</p>` : ''}
-    <div class="gatefoot"><button class="btn gold" data-act="gateOpen" ${done < items.length || paused || lock ? 'disabled' : ''}>${ic('door-open')}${done < items.length ? l.gateNeed(items.length - done) : l.gateOpen}</button>
+    ${fam ? `<p class="blocked">${ic('calendar-clock')} ${esc(l.gateFamily(fam.name, fam.to))}</p>` : ''}
+    ${pend.length ? `<p class="blocked">${ic('search-check')} ${esc(l.gateReview(pend.length))} <button class="btn sm ghost" data-goto="${esc(pend[0].tr.id)}">${l.gateReviewGo}</button></p>` : ''}
+    <div class="gatefoot"><button class="btn gold" data-act="gateOpen" ${done < items.length || paused || lock || fam || pend.length ? 'disabled' : ''}>${ic('door-open')}${done < items.length ? l.gateNeed(items.length - done) : l.gateOpen}</button>
      <button class="btn ghost" data-act="breathe">${ic('heart-pulse')}${l.breathe}</button></div></div>`;
 }
 
@@ -428,6 +431,42 @@ function dayCard() {
     <span class="small">${S.trades && S.trades.at ? l.updated(l.ago(minsAgo(S.trades.at))) : ''}${note ? ' · ' + note : ''}</span></div>`;
 }
 
+const MIN_RR = 1.5;
+// zonas para la ficha: las del plan y las intradia activas del mercado elegido
+function zoneOpts(fam) {
+  const out = [], key = ZKEY(fam), l = t();
+  const p = planFor(fam), ins = p && p.instruments && (p.instruments[key] || p.instruments[fam]);
+  for (const z of (ins && Array.isArray(ins.zones) ? ins.zones : []).slice(0, 4)) {
+    if (!z || !Array.isArray(z.range)) continue;
+    out.push({ id: `p:${z.range[0]}-${z.range[1]}`, label: `${l.planT} · ${z.dir === 'SHORT' ? l.short : l.long} ${px(z.range[0])}–${px(z.range[1])}`, side: z.dir === 'SHORT' ? 'short' : 'long' });
+  }
+  const zi = S.intraday && S.intraday.symbols && S.intraday.symbols[key];
+  for (const z of (zi && Array.isArray(zi.zones) ? zi.zones : []).filter((z) => !z.status || /activ|active/i.test(z.status)).slice(0, 6)) {
+    out.push({ id: `z:${z.lo}-${z.hi}`, label: `${l.grade} ${z.grade || '—'} · ${z.side === 'short' ? l.short : l.long} ${px(z.lo)}–${px(z.hi)}`, side: z.side === 'short' ? 'short' : 'long', entry: z.entry, stop: z.stop, target: z.tp1 });
+  }
+  return out;
+}
+function biasOf(fam) {
+  const zi = S.intraday && S.intraday.symbols && S.intraday.symbols[ZKEY(fam)];
+  const d = zi && zi.bias && String(zi.bias.dir || '').toUpperCase();
+  return d === 'LONG' || d === 'SHORT' ? d : null;
+}
+const againstBias = (f) => { const b = biasOf(f.fam); return !!b && ((b === 'LONG' && f.side === 'short') || (b === 'SHORT' && f.side === 'long')); };
+function pausedSetup(name) {
+  const k = String(name || '').trim().toLowerCase();
+  return k ? setupStats().find((x) => x.name.toLowerCase() === k && x.paused) || null : null;
+}
+function fichaWarn(f) {
+  const l = t(), out = [];
+  const n = (S.data.day.fichas || []).length;
+  if (n >= S.data.settings.maxTrades) out.push(['blocked', l.fichaMax(n)]);
+  if (againstBias(f)) out.push(['warn', l.fichaAgainst(l.bDir[biasOf(f.fam)].toLowerCase())]);
+  if (!f.zone) out.push(['mute', l.fichaImprov]);
+  const ps = pausedSetup(f.setup);
+  if (ps) out.push(['warn', l.fichaSetupPaused(ps.name)]);
+  return out;
+}
+const fichaWarnHTML = (f) => fichaWarn(f).map(([c, x]) => `<p class="small ${c === 'blocked' ? 'blocked' : c === 'warn' ? 'warn' : 'mute'}" style="margin:0">${esc(x)}</p>`).join('');
 function fichaCalc(f) {
   const e = +f.entry, st = +f.stop, tg = +f.target, r = +(f.riskUsd || (S.data && S.data.settings.riskUsd));
   if (!f.entry || !f.stop || !Number.isFinite(e) || !Number.isFinite(st)) return { ok: false };
@@ -452,13 +491,15 @@ function fichaCard(isLead) {
       <label>${l.stop}<input type="number" step="any" inputmode="decimal" name="stop" value="${esc(f.stop)}"></label>
       <label>${l.target}<input type="number" step="any" inputmode="decimal" name="target" value="${esc(f.target)}"></label>
       <label>${l.riskUsd}<input type="number" step="any" inputmode="decimal" name="riskUsd" value="${esc(f.riskUsd)}" placeholder="${s.riskUsd}"></label>
+      <label class="full">${l.fichaZone}<select name="zone"><option value="">${l.fichaNoZone}</option>${zoneOpts(f.fam).map((z) => `<option value="${esc(z.id)}" ${z.id === f.zone ? 'selected' : ''}>${esc(z.label)}</option>`).join('')}</select></label>
       <label class="full">${l.setup}<input type="text" name="setup" maxlength="80" value="${esc(f.setup)}"></label>
     </form>
+    <div id="fwarn">${fichaWarnHTML(f)}</div>
     <div class="calc" id="fcalc">${calcHTML(c)}</div>
     <p class="note" style="margin:0">${l.sizeNote}</p>
     <p class="err" id="ferr" hidden></p>
     <div class="gatefoot"><button class="btn gold" data-act="fsave">${ic('clipboard-check')}${l.save}</button></div>
-    ${today.length ? `<div><p class="small" style="margin:0 0 6px">${l.fichasToday}</p><ul class="flist">${today.slice().reverse().map((x) => `<li><span><b class="num">${chiHM(x.at)}</b> ${esc(x.fam)} <span class="tag ${x.side === 'short' ? 'down' : 'up'}">${x.side === 'short' ? l.short : l.long}</span> <span class="num">${px(x.entry)} / ${px(x.stop)}${x.target != null ? ' / ' + px(x.target) : ''}</span>${x.rr != null ? ` · ${l.rr} ${x.rr}` : ''}</span><button class="btn ghost" data-fdel="${esc(x.id)}" aria-label="${l.del}">${ic('trash-2')}</button></li>`).join('')}</ul></div>` : ''}
+    ${today.length ? `<div><p class="small" style="margin:0 0 6px">${l.fichasToday}</p><ul class="flist">${today.slice().reverse().map((x) => `<li><span><b class="num">${chiHM(x.at)}</b> ${esc(x.fam)} <span class="tag ${x.side === 'short' ? 'down' : 'up'}">${x.side === 'short' ? l.short : l.long}</span> <span class="num">${px(x.entry)} / ${px(x.stop)}${x.target != null ? ' / ' + px(x.target) : ''}</span>${x.rr != null ? ` · ${l.rr} ${x.rr}` : ''}${x.improv ? ` <span class="tag">${l.improvTag}</span>` : ''}${x.against ? ` <span class="tag warn">${l.againstTag}</span>` : ''}</span><button class="btn ghost" data-fdel="${esc(x.id)}" aria-label="${l.del}">${ic('trash-2')}</button></li>`).join('')}</ul></div>` : ''}
   </div>`;
 }
 function calcHTML(c) {
@@ -471,26 +512,61 @@ function bindFicha() {
   form.addEventListener('input', (e) => {
     const el = e.target;
     if (el.name) S.ficha[el.name] = el.value;
+    // al elegir una zona intradia se llenan lado, entrada, stop y objetivo que esten vacios
+    if (el.name === 'zone' || el.name === 'fam') {
+      if (el.name === 'fam') S.ficha.zone = '';
+      const z = zoneOpts(S.ficha.fam).find((x) => x.id === S.ficha.zone);
+      if (z) {
+        S.ficha.side = z.side;
+        for (const k of ['entry', 'stop', 'target']) if (!S.ficha[k] && z[k] != null) S.ficha[k] = String(z[k]);
+      }
+      renderHome();
+      return;
+    }
     const c = fichaCalc(S.ficha);
     $('#fcalc').innerHTML = calcHTML(c);
     const err = $('#ferr');
     err.hidden = !c.bad; err.textContent = c.bad ? t().fichaBad : '';
+    const w = $('#fwarn'); if (w && el.name === 'setup') w.innerHTML = fichaWarnHTML(S.ficha);
   });
 }
 async function saveFicha() {
   const c = fichaCalc(S.ficha);
   const err = $('#ferr');
-  if (!c.ok) { err.hidden = false; err.textContent = c.bad ? t().fichaBad : t().fichaNeed; return; }
+  const l = t();
+  if (!c.ok) { err.hidden = false; err.textContent = c.bad ? l.fichaBad : l.fichaNeed; return; }
+  if (c.rr == null) { err.hidden = false; err.textContent = l.fichaNeedTarget; return; }
+  if (c.rr < MIN_RR) { err.hidden = false; err.textContent = l.fichaRR(c.rr.toFixed(2)); return; }
+  const n = (S.data.day.fichas || []).length;
+  if (n >= S.data.settings.maxTrades) { err.hidden = false; err.textContent = l.fichaMax(n); return; }
+  const z = zoneOpts(S.ficha.fam).find((x) => x.id === S.ficha.zone);
   try {
-    const j = await api('ficha', { body: { ...S.ficha, riskUsd: S.ficha.riskUsd || S.data.settings.riskUsd } });
+    const j = await api('ficha', { body: { ...S.ficha, zone: z ? z.label : '', against: againstBias(S.ficha), riskUsd: S.ficha.riskUsd || S.data.settings.riskUsd } });
     S.data.day = j.day;
-    S.ficha = { fam: S.ficha.fam, side: S.ficha.side, entry: '', stop: '', target: '', riskUsd: '', setup: '' };
+    S.ficha = { fam: S.ficha.fam, side: S.ficha.side, entry: '', stop: '', target: '', riskUsd: '', setup: '', zone: '' };
     toast(t().saved);
     render();
-  } catch (e) { err.hidden = false; err.textContent = e.code === 'ficha-invalid' ? t().fichaBad : t().saveFail; }
+  } catch (e) {
+    err.hidden = false;
+    err.textContent = e.code === 'ficha-invalid' ? l.fichaBad : e.code === 'ficha-rr' ? l.fichaRR(c.rr.toFixed(2)) : e.code === 'ficha-max' ? l.fichaMax(n) : l.saveFail;
+  }
 }
 
 // ---------- puerta ----------
+// bloques de familia: la puerta no se abre encima de ellos (el servidor tambien lo revisa)
+const FAMILY_RE = /famil|niñ|nin(o|a)s|hij|kids|child|escuela|school|colegio|esposa|wife|husband|esposo/i;
+function familyNow() {
+  const m = chiMin(Date.now());
+  return (S.data.settings.blocks || []).find((b) => b && FAMILY_RE.test(b.name || '') && (hmMin(b.from) <= hmMin(b.to) ? m >= hmMin(b.from) && m < hmMin(b.to) : m >= hmMin(b.from) || m < hmMin(b.to))) || null;
+}
+// trades de tu ultimo dia operado que rompieron una regla y siguen sin revisar: la puerta espera esa revision
+function pendingReviews() {
+  const T = allTrades(), rv = S.data.reviews || {};
+  const prev = [...new Set(T.map((x) => chiDate(x.closedAt)))].filter((d) => d < today()).sort().pop();
+  if (!prev) return [];
+  const tr = T.filter((x) => chiDate(x.closedAt) === prev);
+  return rulesOf(tr).items.filter((o) => o.breaks.length && !rv[o.tr.id]);
+}
 let gateTimer = null;
 function onGateCheck(input) {
   const g = S.data.day.gate;
@@ -508,7 +584,7 @@ async function gateSet(open) {
     const j = await api('gate', { body: { checks: S.data.day.gate.checks, open } });
     S.data.day = j.day;
   } catch (e) {
-    if (e.code === 'news') { await loadNews(); toast(t().newsRule); } else toast(t().saveFail);
+    if (e.code === 'news') { await loadNews(); toast(t().newsRule); } else if (e.code === 'family') toast(t().gateFamilyShort); else toast(t().saveFail);
   }
   render();
 }
@@ -785,6 +861,40 @@ function openSettings(first = false) {
 }
 
 // ---------- guardian de cuentas ----------
+// Regla de consistencia de MFP: la regla viene en la politica de la cuenta. Si trae un porcentaje,
+// se compara tu mejor dia contra la ganancia del ciclo (desde el ultimo retiro o desde que abriste la cuenta).
+function consInfo(a) {
+  const rule = (a.rules || []).find((r) => /consist/i.test(`${r.id} ${r.name || ''}`));
+  if (!rule) return null;
+  const params = { ...(rule.parameters || {}) };
+  const k = Object.keys(params).find((x) => typeof params[x] === 'number' && /pct|percent|ratio|share|max|limit|threshold/i.test(x)) || Object.keys(params).find((x) => typeof params[x] === 'number');
+  const raw = k ? params[k] : null;
+  const lim = raw == null ? null : raw > 1 ? raw / 100 : raw;
+  const paid = (S.data.payouts || []).filter((p) => p.accountId === a.id).map((p) => p.at);
+  const start = Math.max(0, ...paid, a.createdAt || 0);
+  const T = allTrades().filter((x) => x.acct === a.id && x.closedAt > start);
+  const by = {};
+  for (const x of T) by[chiDate(x.closedAt)] = (by[chiDate(x.closedAt)] || 0) + x.net;
+  const days = Object.entries(by), total = days.reduce((t, [, v]) => t + v, 0);
+  const best = days.reduce((m, d) => (d[1] > m[1] ? d : m), ['', -Infinity]);
+  const st = rule.status || {}, sk = Object.keys(st).find((x) => typeof st[x] === 'number' && /pct|percent|ratio|current|value/i.test(x));
+  const out = { name: rule.name || rule.id, lim, total, best: best[1] > 0 ? best : null, mfp: sk ? (st[sk] > 1 ? st[sk] : st[sk] * 100) : null };
+  if (lim && total > 0 && out.best) {
+    out.pct = out.best[1] / total;
+    out.need = out.pct > lim ? out.best[1] / lim - total : 0;
+  }
+  return out;
+}
+function consHTML(a) {
+  const l = t(), c = consInfo(a);
+  if (!c) return '';
+  let txt;
+  if (c.lim == null) txt = l.guardConsRule(c.name);
+  else if (!(c.total > 0) || !c.best) txt = l.guardConsNoGain;
+  else txt = `${l.guardConsTxt(money(c.best[1], false), Math.round(c.pct * 100) + '%', Math.round(c.lim * 100) + '%')} ${c.need > 0 ? l.guardConsNeed(money(c.need, false)) : l.guardConsOk}`;
+  if (c.mfp != null) txt += ' ' + l.guardConsMfp(Math.round(c.mfp) + '%');
+  return `<div class="row"><span class="small">${l.guardCons}</span><span class="small ${c.need > 0 ? 'warn' : ''}" style="text-align:right">${esc(txt)}</span></div>`;
+}
 function guardCard() {
   const l = t(), s = S.data.settings;
   const accts = (S.data.accounts || []).filter((a) => a.status === 'active');
@@ -798,7 +908,7 @@ function guardCard() {
       const pnl = a.balance != null && a.startingBalance ? a.balance - a.startingBalance : null;
       return `<div class="zone"><div class="row"><b>${esc(String(a.name || '').replace(/ Challenge$/, ''))} · ${esc(a.number || '')}</b><span class="tag">${a.stage === 'funded' ? l.funded : l.evaluation}</span></div>
         ${pnl != null ? `<div class="row"><span class="small">${money(a.balance, false)}</span><b class="num ${cls(pnl)}">${money(pnl)}</b></div>` : ''}
-        ${row(l.guardDay, r.daily_loss_room)}${row(l.guardMax, r.max_drawdown_room)}
+        ${row(l.guardDay, r.daily_loss_room)}${row(l.guardMax, r.max_drawdown_room)}${consHTML(a)}
         ${a.inactivity && a.inactivity.daysLeft != null && a.inactivity.daysLeft <= 5 ? `<span class="small warn">${l.guardInact(a.inactivity.daysLeft)}</span>` : ''}
         ${open.length ? `<span class="small">${l.guardOpen(open.length)}: ${open.map((p) => `${esc(p.fam)} ${p.side === 'short' ? l.short : l.long}${p.stop ? '' : ` <b class="down">${l.guardNoStop}</b>`}`).join(', ')}</span>` : ''}</div>`;
     }).join('') : `<p class="mute">${l.guardNone}</p>`}
@@ -1218,14 +1328,50 @@ function huella() {
   if (lastOpen && now - lastOpen < 10 * 60e3) f.push(['fast', 10]);
   const p = curPlan(), ins = p && p.instruments && p.instruments[ZKEY(curSym())];
   const sig = ins && ins.verdict && ins.verdict.signal;
-  if (!p || !p.generatedAt || now - Date.parse(p.generatedAt) > 18 * 3600e3 || (sig && verdictOf(sig) !== 'GO')) f.push(['noplan', 10]);
+  if (!p || planTime(p) == null || now - planTime(p) > 18 * 3600e3 || (sig && verdictOf(sig) !== 'GO')) f.push(['noplan', 10]);
   const zi = zInfo();
   if (zi && zi.price && Array.isArray(zi.zones) && zi.zones.length) {
     const atr = +zi.atr5 || 0;
     const near = zi.zones.some((z) => zi.price >= z.lo - 1.5 * atr && zi.price <= z.hi + 1.5 * atr);
     if (!near) f.push(['nml', 10]);
   }
+  if (S.ficha && pausedSetup(S.ficha.setup)) f.push(['setup', 10]);
+  // pesos recalibrados con tus trades de las 4 semanas anteriores a este lunes
+  const W = huellaWeights().w;
+  for (const x of f) if (W[x[0]] != null) x[1] = W[x[0]];
   return { score: Math.min(100, f.reduce((a, x) => a + x[1], 0)), f };
+}
+const H_BASE = { lost: 30, estado: 20, asia: 15, loss: 20, fast: 10, noplan: 10, nml: 10, setup: 10 };
+let hwCache = null;
+function huellaWeights() {
+  const mon = mondayOf(today());
+  const key = mon + ':' + allTrades().length;
+  if (hwCache && hwCache.key === key) return hwCache;
+  const end = Date.parse(mon + 'T00:00:00-06:00'), start = end - 28 * 86400e3;
+  const T = allTrades().filter((x) => x.openedAt >= start && x.openedAt < end).sort((a, b) => a.openedAt - b.openedAt);
+  const win = (arr) => (arr.length ? arr.filter((x) => x.net > 0).length / arr.length : null);
+  const base = win(T);
+  const est = (S.trades && S.trades.estados) || {};
+  const flag = {
+    asia: (x) => sessOf(x.openedAt) === 'asia',
+    loss: (x, i) => T.slice(0, i).some((y) => y.net < 0 && x.openedAt - y.closedAt >= 0 && x.openedAt - y.closedAt < 30 * 60e3),
+    fast: (x, i) => i > 0 && x.openedAt - T[i - 1].openedAt < 10 * 60e3,
+    estado: (x) => estLow(est[chiDate(x.openedAt)])
+  };
+  const w = { ...H_BASE }, ev = {};
+  if (base != null && T.length >= 20) {
+    for (const [k, fn] of Object.entries(flag)) {
+      const hit = T.filter((x, i) => fn(x, i));
+      if (hit.length < 8) continue;
+      const fw = win(hit);
+      // si con ese factor ganas menos que tu promedio, pesa mas; si ganas igual o mas, pesa menos
+      const mult = Math.max(0.5, Math.min(2, 1 + (base - fw) / Math.max(base, 0.1)));
+      w[k] = Math.round(H_BASE[k] * mult);
+      ev[k] = { n: hit.length, win: Math.round(fw * 100) };
+    }
+  }
+  hwCache = { key, w, ev, base: base == null ? null : Math.round(base * 100), n: T.length, mon };
+  return hwCache;
 }
 function gaugeSVG(v) {
   const a = Math.PI * (1 - v / 100), r = 80, cx = 100, cy = 100;
@@ -1242,8 +1388,10 @@ function huellaCard(lead) {
   const asia = T.filter((x) => sessOf(x.openedAt) === 'asia');
   const ev = asia.length >= 5 ? `<p class="small" style="margin:0">${esc(l.hEv(l.cutSess.asia, winOf(asia), asia.length))} ${esc(l.hEv(l.hEvRest, winOf(T.filter((x) => sessOf(x.openedAt) !== 'asia')), T.length - asia.length))}</p>` : '';
   const word = h.score >= 50 ? l.hHigh : h.score >= 25 ? l.hMid : l.hLow;
+  const hw = huellaWeights();
   return card('huella', `<p class="small" style="margin:0">${l.hP}</p>${gaugeSVG(h.score)}<p style="margin:0;text-align:center;font-weight:700" class="${h.score >= 50 ? 'down' : h.score >= 25 ? 'warn' : 'up'}">${word}</p>
-    ${h.f.length ? `<ul class="list">${h.f.map(([k, w]) => `<li><span>${esc(l.hF[k])}</span><b class="num">+${w}</b></li>`).join('')}</ul>` : `<p class="mute small" style="margin:0">${l.hNone}</p>`}${ev}`, { lead });
+    ${h.f.length ? `<ul class="list">${h.f.map(([k, w]) => `<li><span>${esc(l.hF[k])}${hw.ev[k] ? `<br><span class="small">${esc(l.hFev(hw.ev[k].win, hw.ev[k].n, hw.base))}</span>` : ''}</span><b class="num">+${w}</b></li>`).join('')}</ul>` : `<p class="mute small" style="margin:0">${l.hNone}</p>`}${ev}
+    <span class="small">${hw.n >= 20 ? l.hCal(hw.n) : l.hCalWait}</span>`, { lead });
 }
 
 // ---------- mapa de zonas y alerta ----------
@@ -1335,13 +1483,71 @@ function sesgoCard() {
 }
 
 // ---------- escenarios ----------
+// Como salieron los escenarios del plan: el primero que toco su objetivo (o salio de su zona)
+// en las velas de 5 min de futuros despues de escribirse el plan. Se guarda uno por dia y mercado.
+S.scenGrade = {};
+function scenLevel(x, p0) {
+  if (!x) return null;
+  if (x.target != null && Number.isFinite(+x.target)) return { lvl: +x.target, up: +x.target > p0 };
+  if (Array.isArray(x.zone) && x.zone.length === 2) { const lo = Math.min(...x.zone), hi = Math.max(...x.zone); return (lo + hi) / 2 > p0 ? { lvl: hi, up: true } : { lvl: lo, up: false }; }
+  return null;
+}
+async function gradeScen(sym) {
+  const p = planFor(sym), ins = p && p.instruments && (p.instruments[ZKEY(sym)] || p.instruments[sym]);
+  const from = p && planTime(p);
+  if (!ins || !from || (!ins.scenarioA && !ins.scenarioB) || CRYPTO_FAMS.includes(sym)) return null;
+  const key = sym + ':' + from;
+  if (S.scenGrade[key] !== undefined) return S.scenGrade[key];
+  S.scenGrade[key] = null;
+  const to = Math.min(Date.now(), from + 2 * 86400e3 - 1);
+  let data;
+  try { data = await api('bars', { query: `&fam=${encodeURIComponent(sym)}&from=${from}&to=${to}` }); } catch { delete S.scenGrade[key]; return null; }
+  const rows = (data && data.bars) || [];
+  if (!rows.length) { delete S.scenGrade[key]; return null; }
+  const p0 = rows[0][1];
+  const hit = (x) => {
+    const L0 = scenLevel(x, p0);
+    if (!L0) return null;
+    const r = rows.find((b) => (L0.up ? b[2] >= L0.lvl : b[3] <= L0.lvl));
+    return r ? r[0] * 1000 : null;
+  };
+  const g = { a: hit(ins.scenarioA), b: hit(ins.scenarioB), date: chiDate(from), sym };
+  S.scenGrade[key] = g;
+  const prev = (S.data.scen || {})[g.date + ':' + sym];
+  if ((g.a || g.b) && (!prev || prev.a !== g.a || prev.b !== g.b)) {
+    api('scen', { body: g }).then((j) => { if (j && j.scen) S.data.scen = j.scen; }).catch(() => {});
+  }
+  return g;
+}
+function scenText(g) {
+  const l = t();
+  if (!g) return '';
+  if (!g.a && !g.b) return l.scNoHit;
+  const first = g.a && (!g.b || g.a <= g.b) ? ['a', g.a] : ['b', g.b];
+  return l.scHit(first[0] === 'a' ? l.scA : l.scB, chiHM(first[1]));
+}
+function scenRate() {
+  const all = Object.values(S.data.scen || {}).filter((x) => x.a || x.b);
+  const a = all.filter((x) => x.a && (!x.b || x.a <= x.b)).length;
+  return all.length >= 3 ? t().scRate(a, all.length) : '';
+}
+function mountScen() {
+  for (const el of document.querySelectorAll('[data-scsym]')) {
+    if (el.dataset.done) continue;
+    el.dataset.done = '1';
+    gradeScen(el.dataset.scsym).then((g) => { if (el.isConnected && g) el.textContent = scenText(g); });
+  }
+}
 function escenariosCard() {
   const l = t(), p = curPlan(), sym = ZKEY(curSym());
   const ins = p && p.instruments && (p.instruments[sym] || p.instruments[curSym()]);
   const tools = symSelect();
   if (!ins || (!ins.scenarioA && !ins.scenarioB)) return card('escenarios', `<p class="mute">${l.scNone}</p>`, { tools, w2: true });
   const sc = (x, label) => x ? `<div class="scen"><b>${label}</b><p style="margin:6px 0 0">${esc(L(x.text))}</p>${x.trigger ? `<p class="small" style="margin:4px 0 0">${l.planTrigger}: ${esc(L(x.trigger))}</p>` : ''}${x.target != null ? `<p class="small num" style="margin:4px 0 0">${l.scTarget} ${px(x.target)}${x.target2 != null ? ' · ' + px(x.target2) : ''}</p>` : ''}</div>` : '';
-  return card('escenarios', `<div class="two">${sc(ins.scenarioA, l.scA)}${sc(ins.scenarioB, l.scB)}</div>${ins.invalidation ? `<p class="small" style="margin:0">${l.scInv}: ${esc(L(ins.invalidation.text))}</p>` : ''}`, { tools, w2: true });
+  setTimeout(mountScen, 0);
+  const rate = scenRate();
+  return card('escenarios', `<div class="two">${sc(ins.scenarioA, l.scA)}${sc(ins.scenarioB, l.scB)}</div>${ins.invalidation ? `<p class="small" style="margin:0">${l.scInv}: ${esc(L(ins.invalidation.text))}</p>` : ''}
+    ${CRYPTO_FAMS.includes(curSym()) ? '' : `<p class="small" style="margin:0"><b>${l.scGradeT}:</b> <span data-scsym="${esc(curSym())}">${l.replayLoading}</span></p>`}${rate ? `<p class="small" style="margin:0">${esc(rate)}</p>` : ''}`, { tools, w2: true });
 }
 
 // ---------- rutina ----------
@@ -1422,6 +1628,7 @@ async function mountDia() {
 // ---------- resumen al cierre ----------
 function cierreCard(lead) {
   const l = t(), tr = todayTrades(), zi = zInfo();
+  setTimeout(mountScen, 0);
   const r = tr.length ? rulesOf(tr) : null;
   const broken = r ? r.items.filter((o) => o.breaks.length) : [];
   const pauses = S.data.day.pauses || [];
@@ -1430,6 +1637,7 @@ function cierreCard(lead) {
      <div><p class="small" style="margin:0">${l.ciYou}</p><p style="margin:4px 0 0">${tr.length ? esc(l.ciYouTxt(tr.length, money(netOf(tr)), winOf(tr))) : l.ciNone}</p></div></div>
     ${r ? `<p class="${broken.length ? 'blocked' : 'small ok'}" style="margin:0">${broken.length ? esc(l.ciBroke(broken.length, money(r.cost, false))) : l.ciClean}</p>` : ''}
     ${pauses.length ? `<p class="small" style="margin:0">${l.pausesToday(pauses.length, pauses.filter((p) => p.end === 'early').length)}</p>` : ''}
+    ${CRYPTO_FAMS.includes(curSym()) ? '' : `<p class="small" style="margin:0"><b>${l.ciScen}:</b> <span data-scsym="${esc(curSym())}">${l.replayLoading}</span></p>`}
     <div class="gatefoot"><button class="btn sm gold" data-act="ritualOpen">${ic('moon-star')}${l.ciEnd}</button></div>`, { lead, w2: true });
 }
 
@@ -1461,11 +1669,17 @@ function setupStats() {
     const k = name.toLowerCase();
     (by[k] ||= { name, T: [] }).T.push(x);
   }
-  return Object.values(by).map((s) => ({ ...s, n: s.T.length, w: winOf(s.T), net: netOf(s.T), spent: s.T.length >= 5 && netOf(s.T.slice(-5)) < 0 && s.T.slice(-5).filter((x) => x.net > 0).length <= 1 })).sort((a, b) => b.net - a.net);
+  // cada setup se mide en sus ultimos 20 trades; si dejo de funcionar queda en pausa (y suma a la huella)
+  return Object.values(by).map((s) => {
+    const last = s.T.slice(-20);
+    const lw = last.length ? last.filter((x) => x.net > 0).length / last.length : 0;
+    const paused = last.length >= 10 && netOf(last) < 0 && lw < 0.4;
+    return { ...s, n: s.T.length, w: winOf(s.T), net: netOf(s.T), ln: last.length, lw: winOf(last), lnet: netOf(last), paused };
+  }).sort((a, b) => b.net - a.net);
 }
 function setupsCard() {
   const l = t(), st = setupStats();
-  return card('setups', st.length ? `<ul class="list">${st.slice(0, 6).map((s) => `<li><span><b>${esc(s.name)}</b><br><span class="small">${esc(l.stN(s.n, s.w))}${s.spent ? ` · <span class="down">${l.stSpent}</span>` : ''}</span></span><b class="num ${cls(s.net)}">${money(s.net)}</b></li>`).join('')}</ul>` : `<p class="mute">${l.stNone}</p>`);
+  return card('setups', st.length ? `<ul class="list">${st.slice(0, 6).map((s) => `<li><span><b>${esc(s.name)}</b><br><span class="small">${esc(l.stN(s.n, s.w))} · ${esc(l.stLast(s.ln, s.lw))}${s.paused ? ` · <span class="warn">${l.stPaused}</span>` : ''}</span></span><b class="num ${cls(s.net)}">${money(s.net)}</b></li>`).join('')}</ul><span class="small">${l.stRule}</span>` : `<p class="mute">${l.stNone}</p>`);
 }
 
 // ---------- preguntale a tu journal (respuestas calculadas, sin IA) ----------
