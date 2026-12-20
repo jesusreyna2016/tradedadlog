@@ -15,6 +15,9 @@
 //   POST /api/command?action=scen      { date, sym, a, b }            a que hora se cumplio cada escenario del plan
 //   POST /api/command?action=buy       { start:true, why } | { end:'cancel'|'buy' }   pausa antes de comprar otra cuenta
 //   GET  /api/command?action=bars&fam=NQ&from=ms&to=ms  -> velas de 5m de futuros (bus del Session Analyst)
+//   GET  /api/command?action=pulse&fam=NQ -> sesgo de cada vela de 5 min (ultima hora) y como va el dia (TDL Feed)
+//   GET  /api/command?action=lab          -> resumen del Lab (reglas con ventaja, candidatas, estadisticas), cache 30 min
+//   GET  /api/command?action=health       -> salud de los datos: el contrato de tos-health y la frescura de cada fuente
 //
 // Todo se guarda en Netlify Blobs (store 'command'):
 //   settings      -> ajustes del dueño
@@ -38,6 +41,7 @@ import { getStore } from '@netlify/blobs';
 import { ownerFromToken } from './_push.mjs';
 import { hasKey, closedPositions, familyOf, useBudget } from './_mfp.mjs';
 import { busGet } from './_sa-bus.mjs';
+import { biasRows, timeline } from './_pulse.mjs';
 
 const cors = {
   'access-control-allow-origin': '*',
@@ -255,6 +259,40 @@ async function loadTrades(store, days, now) {
   return { trades, at: cache.at || null, note };
 }
 
+// ---------- mercado: sesgo de 5 min, como va el dia, Lab y salud de los datos ----------
+const TOS_RAW = 'https://raw.githubusercontent.com/jesusreyna2016/trader-os-bus/main';
+const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+async function pulseOf(fam, now) {
+  const tos = getStore('tos');
+  const days = [utcDay(now - DAY_MS), utcDay(now)];
+  const rows = (await Promise.all(days.map((d) => readJSON(tos, `tvbar:${d}:${fam}`, [])))).flat().filter(Array.isArray).sort((a, b) => a[0] - b[0]);
+  const tk = fam === 'ETH' || fam === 'BTC' ? fam + 'USDT' : fam;
+  const tr = await readJSON(getStore('cc'), `ind:trendcl:${tk}`, null);
+  return { fam, bias: biasRows(rows, tr && tr.raw), day: timeline(rows, now), rows: rows.length };
+}
+async function cachedRaw(store, key, url, ttl, now, slim) {
+  const c = await readJSON(store, key, null);
+  if (c && now - c.at < ttl) return c.data;
+  try {
+    const r = await fetch(url + '?t=' + now, { signal: AbortSignal.timeout(6000) });
+    if (!r.ok) throw new Error('http ' + r.status);
+    const data = slim(await r.json());
+    await store.setJSON(key, { at: now, data });
+    return data;
+  } catch (e) { return c ? c.data : null; }
+}
+const slimEdge = (x) => ({ id: x.id, fam: x.fam, var: x.var, status: x.status, when: x.when || {}, n: x.forward && x.forward.n, days: x.forward && x.forward.days, winPct: x.forward && x.forward.winPct, expR: x.forward && x.forward.expR, lb: x.forward && x.forward.lb });
+export function slimLab(j) {
+  const r = (j && j.registry) || {};
+  const cand = (r.candidatos || []).filter((x) => x.forward && x.forward.n >= 15 && x.forward.days >= 5).sort((a, b) => (b.forward.lb || 0) - (a.forward.lb || 0));
+  return {
+    asOf: j && j.asOf, counts: r.counts || {}, rules: r.rules ? { minN: r.rules.minN, minDays: r.rules.minDays, deadDays: r.rules.deadDays } : null,
+    edge: (r.edge || []).slice(0, 6).map(slimEdge), candidates: cand.slice(0, 5).map(slimEdge),
+    stats: (((j && j.marketStats) || {}).stats || []).slice(0, 8).map((s) => ({ id: s.id, name: s.name, status: s.status, diff: s.despues && s.despues.diff, z: s.despues && s.despues.z, n: s.despues && s.despues.real && s.despues.real.n }))
+  };
+}
+const slimHealth = (j) => ({ checkedAt: j && j.checkedAt, status: j && j.status, marketOpen: j && j.marketOpen, items: ((j && j.items) || []).slice(0, 20).map((x) => ({ key: x.key, label: x.label, status: x.status, ageMin: x.ageMin, note: x.note })) });
+
 export default async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
@@ -307,6 +345,21 @@ export default async (req) => {
       const from = +url.searchParams.get('from') || 0, to = +url.searchParams.get('to') || 0;
       if (!fam || !from || !to || to <= from || to - from > 2 * DAY_MS) return json({ error: 'range' }, 400);
       return json(await loadBars(store, fam, from, to, now));
+    }
+    if (req.method === 'GET' && action === 'pulse') {
+      const fam = str(url.searchParams.get('fam'), 8).toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (!fam) return json({ error: 'fam' }, 400);
+      return json(await pulseOf(fam, now));
+    }
+    if (req.method === 'GET' && action === 'lab') {
+      return json({ lab: await cachedRaw(store, 'labcache', TOS_RAW + '/live/lab.json', 30 * 60e3, now, slimLab) });
+    }
+    if (req.method === 'GET' && action === 'health') {
+      const [h, intra, news, snap] = await Promise.all([
+        cachedRaw(store, 'healthcache', TOS_RAW + '/live/health.json', 3 * 60e3, now, slimHealth),
+        readJSON(getStore('intraday'), 'latest', null), readJSON(getStore('cc'), 'news', null), readJSON(getStore('live'), 'snapshot', null)
+      ]);
+      return json({ bus: h, intradayAt: intra && intra.builtAt, newsAt: news && (news.fetchedAt || news.at), mfpAt: snap && snap.updatedAt, mfpBudget: snap && snap.mfpBudget ? { used: snap.mfpBudget.used, cap: snap.mfpBudget.cap } : null });
     }
     if (req.method !== 'POST') return json({ error: 'action' }, 400);
     const body = await req.json().catch(() => null);

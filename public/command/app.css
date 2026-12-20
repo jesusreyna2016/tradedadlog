@@ -105,3 +105,13 @@ details.more summary{cursor:pointer;color:var(--gold2);font-size:13.5px;min-heig
   .ch select{max-width:96px}
 }
 .ctx .row{padding:5px 0;border-bottom:1px solid var(--line2);gap:10px}.ctx .row:last-child{border-bottom:0}
+/* mercado: tira del sesgo, linea de tiempo del dia y tabla del pulso */
+.strip{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px;margin:8px 0 2px}
+.strip i{display:block;height:14px;border-radius:3px;background:var(--panel2)}
+.strip i.su{background:var(--up)}.strip i.sd{background:var(--down)}.strip i.sn{background:var(--line2)}
+.votes span.up{color:var(--up)}.votes span.down{color:var(--down)}
+.tline{margin:0;padding-left:18px;display:grid;gap:4px;font-size:14px;line-height:1.45}
+.tscroll{overflow-x:auto}
+.ptable{width:100%;border-collapse:collapse;font-size:13.5px}
+.ptable th{text-align:left;font-weight:600;color:var(--ink2);padding:4px 6px;border-bottom:1px solid var(--line2)}
+.ptable td{padding:6px;border-bottom:1px solid var(--line2);white-space:nowrap}
