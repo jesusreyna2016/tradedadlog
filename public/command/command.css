@@ -371,3 +371,28 @@ nav.views a{gap:8px}nav.views a .ic{opacity:.75}nav.views a[aria-current=page] .
 @media(max-width:1000px){.lhero{grid-template-columns:minmax(0,1fr);padding-top:40px}.feats,.steps4{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:640px){.ld header nav{display:none}.ld header .lang{margin-left:auto}.moments,.feats,.steps4,.fgrid,.calm{grid-template-columns:minmax(0,1fr)}.fk{grid-template-columns:repeat(3,minmax(0,1fr))}.calm .orb{width:110px;height:110px}.ld header .btn{padding:8px 12px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* v4: cabecera por modo, estado en vivo, botones rapidos, costo, chispas */
+.hero4{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:18px;align-items:end;padding:18px 0 4px}
+.hero4 h1{margin:8px 0 0;font:800 clamp(24px,3.4vw,40px)/1.1 var(--display);font-stretch:82%;letter-spacing:-.01em}
+.hero4 p{margin:8px 0 0;color:var(--ink2);max-width:62ch}
+.hero4 .kpis{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+@media (max-width:760px){.hero4{grid-template-columns:minmax(0,1fr)}.hero4 .kpis{justify-content:flex-start}}
+.pill{display:inline-flex;align-items:center;gap:7px;font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--line2);color:var(--mute)}
+.pill i{width:7px;height:7px;border-radius:50%;background:var(--faint)}
+.pill.live{color:var(--up);border-color:rgba(65,185,127,.35)}.pill.live i{background:var(--up);animation:ping 2.4s infinite}
+.pill.old{color:var(--warn);border-color:rgba(214,171,92,.35)}.pill.old i{background:var(--warn)}
+.pill.off{color:var(--down)}.pill.off i{background:var(--down)}
+.ch .qtools{opacity:.35;transition:opacity .2s}
+.card:hover .ch .qtools,.card:focus-within .ch .qtools{opacity:1}
+@media (hover:none){.ch .qtools{opacity:.7}}
+.ch .qtools button{width:30px;height:30px}
+.ch .qtools button:disabled{opacity:.3}
+.ch .fixtag{font-size:11px}
+.costkpi{background:rgba(214,171,92,.07);border-color:rgba(214,171,92,.3)}
+.lgd{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle;background:var(--gold)}
+.lgd.up{background:var(--up)}
+.spark{flex:none}
+.alarm.shock{border-color:rgba(214,171,92,.45)}
+.alarm.shock .btn{margin-left:auto}
+.alarm.lost{border-color:rgba(227,101,94,.5)}
+.blocks li.fam b{color:var(--gold2)}
