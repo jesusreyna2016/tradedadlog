@@ -150,7 +150,8 @@ async function loadPlan() {
   const get = async (u) => { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) throw new Error('http'); return r.json(); };
   const [p, c, z] = await Promise.allSettled([get('/api/session-plan'), get('/api/session-plan?kind=crypto'), get('/api/intraday-plan')]);
   S.plan = p.status === 'fulfilled' ? p.value : null;
-  S.planCrypto = c.status === 'fulfilled' && c.value && c.value.generatedAt ? c.value : null;
+  // el plan cripto trae builtAt en lugar de generatedAt
+  S.planCrypto = c.status === 'fulfilled' && c.value && (c.value.generatedAt || c.value.builtAt) ? c.value : null;
   S.intraday = z.status === 'fulfilled' ? z.value : null;
 }
 
@@ -346,40 +347,56 @@ function verdictOf(sig) {
   const v = String(sig || '').toUpperCase().replace(/[^A-Z]/g, '');
   return ['GO', 'WAIT', 'NOGO', 'STOP', 'NO'].includes(v) ? v : 'WAIT';
 }
+const planTime = (p) => (p && (p.generatedAt || p.builtAt) ? Date.parse(p.generatedAt || p.builtAt) : null);
 function planCard(isLead) {
-  const l = t(), p = S.plan === undefined ? undefined : curPlan();
-  const head = `<div class="ch"><h2>${ic('map')}${l.planT}</h2>${p && p.session ? `<span class="tag">${esc(l.session[p.session] || p.session)}</span>` : ''}</div>`;
-  if (p === undefined) return `<div class="card w2 ${isLead ? 'lead' : ''}">${head}<div class="lw skel sm"></div></div>`;
-  if (p === null) return `<div class="card w2 ${isLead ? 'lead' : ''}">${head}<p class="mute">${l.planFail}</p></div>`;
-  if (!p.focus && !p.instruments) return `<div class="card w2 ${isLead ? 'lead' : ''}">${head}<p class="mute">${l.planNone}</p></div>`;
-  const planAge = p.generatedAt ? minsAgo(Date.parse(p.generatedAt)) : null;
-  const f = p.focus || {};
-  const sym = f.sym || p.cleanest || '';
-  const ins = (p.instruments && p.instruments[sym]) || {};
-  const sig = verdictOf((ins.verdict && ins.verdict.signal) || f.verdict);
-  const built = p.generatedAt ? l.planBuilt(l.ago(minsAgo(Date.parse(p.generatedAt)))) : '';
+  const l = t(), loading = S.plan === undefined;
+  const sym = loading ? '' : curSym();
+  const p = loading ? undefined : planFor(sym);
+  const head = `<div class="ch"><h2>${ic('map')}${l.planT}</h2>${loading ? '' : planSymSelect(sym)}${p && p.session ? `<span class="tag">${esc(l.session[p.session] || p.session)}</span>` : ''}</div>`;
+  const wrap = (body) => `<div class="card w2 ${isLead ? 'lead' : ''}">${head}${body}</div>`;
+  if (loading) return wrap('<div class="lw skel sm"></div>');
+  if (p === null) return wrap(`<p class="mute">${l.planFail}</p>`);
+  if (!p || (!p.focus && !p.instruments)) return wrap(`<p class="mute">${l.planNone}</p>`);
+  const age = planTime(p) != null ? minsAgo(planTime(p)) : null;
+  const key = ZKEY(sym);
+  const f = p.focus && FAM_OF(String(p.focus.sym || '').toUpperCase()) === sym ? p.focus : null;
+  const ins = (p.instruments && (p.instruments[key] || p.instruments[sym])) || null;
+  const sig = verdictOf((ins && ins.verdict && ins.verdict.signal) || (f && f.verdict));
+  // fuera del mercado foco, la mejor zona del plan para ese mercado
+  const pz = ins && Array.isArray(ins.zones) && ins.zones[0];
+  const rows = [];
+  if (f) {
+    if (f.window) rows.push([l.planWindow, L(f.window)]);
+    if (f.setup) rows.push([l.planSetup, L(f.setup)]);
+    if (f.trigger) rows.push([l.planTrigger, L(f.trigger)]);
+    if (f.invalid) rows.push([l.planInvalid, L(f.invalid)]);
+    if (f.note) rows.push([l.planNote, L(f.note)]);
+  } else {
+    if (ins && ins.verdict && ins.verdict.reason) rows.push([l.planWhy, L(ins.verdict.reason)]);
+    if (pz) {
+      rows.push([l.planZone, `${pz.dir === 'SHORT' ? l.short : l.long} ${px(pz.range && pz.range[0])}–${px(pz.range && pz.range[1])}${pz.risk && pz.risk.rr ? ` · R:R ${pz.risk.rr}` : ''}`]);
+      if (pz.play && pz.play.window) rows.push([l.planWindow, L(pz.play.window)]);
+      if (pz.play && pz.play.trigger) rows.push([l.planTrigger, L(pz.play.trigger)]);
+      if (pz.play && pz.play.structStop) rows.push([l.stop, L(pz.play.structStop)]);
+    }
+    if (ins && ins.invalidation && ins.invalidation.text) rows.push([l.planInvalid, L(ins.invalidation.text)]);
+  }
+  if (p.newsRisk && p.newsRisk.note) rows.push([l.news, L(p.newsRisk.note)]);
   const summary = L(p.summary);
-  const zSym = sym === 'BTC' ? 'BTCUSDT' : sym === 'ETH' ? 'ETHUSDT' : sym;
-  const zi = S.intraday && S.intraday.symbols && S.intraday.symbols[zSym];
+  const zi = S.intraday && S.intraday.symbols && S.intraday.symbols[key];
   const zones = zi && Array.isArray(zi.zones) ? zi.zones.filter((z) => !z.status || /activ|active/i.test(z.status)).sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 3) : null;
-  return `<div class="card w2 ${isLead ? 'lead' : ''}">${head}
+  return wrap(`
     ${p === S.planCrypto ? `<span class="tag">${l.planCrypto}</span>` : ''}
-    ${planAge != null && planAge > 18 * 60 ? `<div class="stalebox">${ic('wifi-off')}<span>${esc(l.planStale(l.ago(planAge)))}</span></div>` : ''}
+    ${age != null && age > 18 * 60 ? `<div class="stalebox">${ic('wifi-off')}<span>${esc(l.planStale(l.ago(age)))}</span></div>` : ''}
     ${p.alarm ? `<div class="alarm">${ic('wifi-off')}<span>${esc(L(p.alarm))}</span></div>` : ''}
-    <div class="verdictrow"><span class="small">${l.planFocus}</span><b style="font:800 22px var(--display)">${esc(sym)}</b><span class="verdict ${sig}">${sig}</span>${ins.verdict && ins.verdict.reason ? '' : ''}</div>
-    <dl class="kv">
-      ${f.window ? `<dt>${l.planWindow}</dt><dd>${esc(L(f.window))}</dd>` : ''}
-      ${f.setup ? `<dt>${l.planSetup}</dt><dd>${esc(L(f.setup))}</dd>` : ''}
-      ${f.trigger ? `<dt>${l.planTrigger}</dt><dd>${esc(L(f.trigger))}</dd>` : ''}
-      ${f.invalid ? `<dt>${l.planInvalid}</dt><dd>${esc(L(f.invalid))}</dd>` : ''}
-      ${f.note ? `<dt>${l.planNote}</dt><dd>${esc(L(f.note))}</dd>` : ''}
-      ${p.newsRisk && p.newsRisk.note ? `<dt>${l.news}</dt><dd>${esc(L(p.newsRisk.note))}</dd>` : ''}
-    </dl>
+    <div class="verdictrow"><span class="small">${f ? l.planFocus : l.sym}</span><b style="font:800 22px var(--display)">${esc(sym)}</b>${f || ins ? `<span class="verdict ${sig}">${sig}</span>` : ''}</div>
+    ${!f && !ins ? `<p class="mute small" style="margin:0">${esc(l.planNoSym(sym))}</p>` : ''}
+    ${rows.length ? `<dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}
     ${zones ? `<div><p class="small" style="margin:0 0 6px">${l.zonesT(esc(sym))}</p>${staleBox(intraAge(), l.zonesStale)}${zones.length ? `<div class="zones">${zones.map((z) => `<div class="zone"><div class="row"><span><span class="tag ${z.side === 'short' ? 'down' : 'up'}">${z.side === 'short' ? l.short : l.long}</span> <b>${px(z.lo)}–${px(z.hi)}</b></span><span class="tag">${l.grade} ${esc(z.grade || '—')}</span></div>
       <span class="small">${l.entry} <b class="num">${px(z.entry)}</b> · ${l.stop} <b class="num">${px(z.stop)}</b> · ${l.target} <b class="num">${px(z.tp1)}</b></span>
       ${z.trigger ? `<span class="small">${esc(L(z.trigger))}</span>` : ''}</div>`).join('')}</div>` : `<p class="mute small">${l.zonesNone}</p>`}</div>` : ''}
     ${Array.isArray(summary) && summary.length ? `<details class="more"><summary>${l.planAll}</summary><ul class="sumlist">${summary.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
-    <span class="small">${built}</span></div>`;
+    <span class="small">${age != null ? l.planBuilt(l.ago(age)) : ''}</span>`);
 }
 
 function dayCard() {
@@ -1133,27 +1150,39 @@ const amt = (n, sign = true) => (S.data.settings.focusR && curMode() === 'durant
 // ---------- simbolo de las tarjetas de mercado ----------
 const ZKEY = (f) => (f === 'BTC' ? 'BTCUSDT' : f === 'ETH' ? 'ETHUSDT' : f);
 const FAM_OF = (k) => (k === 'BTCUSDT' ? 'BTC' : k === 'ETHUSDT' ? 'ETH' : k);
-function curPlan() {
-  // fin de semana o plan de futuros mas viejo: se usa el plan cripto si es mas nuevo
-  const a = S.plan, b = S.planCrypto;
-  if (a && b && b.generatedAt && (!a.generatedAt || Date.parse(b.generatedAt) > Date.parse(a.generatedAt))) return b;
-  return a || b || null;
+const CRYPTO_FAMS = ['ETH', 'BTC'];
+// el plan que cubre ese mercado: cripto para ETH y BTC, el de futuros para lo demas
+function planFor(sym) {
+  if (CRYPTO_FAMS.includes(sym)) return S.planCrypto || null;
+  return S.plan || null;
+}
+function curPlan() { return planFor(curSym()); }
+// mercados que puedes elegir: los del plan de futuros, ETH y BTC, y los que tienen zonas
+function symList() {
+  const out = [];
+  const add = (k) => { const f = FAM_OF(String(k).toUpperCase()); if (f && !out.includes(f)) out.push(f); };
+  Object.keys((S.plan && S.plan.instruments) || {}).forEach(add);
+  if (S.planCrypto) { if (S.planCrypto.focus && S.planCrypto.focus.sym) add(S.planCrypto.focus.sym); Object.keys(S.planCrypto.instruments || {}).forEach(add); }
+  Object.keys((S.intraday && S.intraday.symbols) || {}).forEach(add);
+  return out;
 }
 function curSym() {
-  const keys = Object.keys((S.intraday && S.intraday.symbols) || {}).map(FAM_OF);
+  const keys = symList();
   const saved = lsGet('tdlc.sym');
   if (saved && keys.includes(saved)) return saved;
-  const p = curPlan(), f = p && ((p.focus && p.focus.sym) || p.cleanest);
-  const ff = f ? FAM_OF(String(f).toUpperCase()) : null;
+  // sin eleccion: el foco del plan mas nuevo
+  const plans = [S.plan, S.planCrypto].filter((x) => x && x.focus && x.focus.sym).sort((a, b) => (planTime(b) || 0) - (planTime(a) || 0));
+  const ff = plans[0] ? FAM_OF(String(plans[0].focus.sym).toUpperCase()) : null;
   return ff && keys.includes(ff) ? ff : keys[0] || 'NQ';
+}
+function planSymSelect(sym) {
+  const keys = symList();
+  if (keys.length < 2) return '';
+  return `<select data-sym aria-label="${t().sym}">${keys.map((k) => `<option ${k === sym ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>`;
 }
 const zInfo = () => (S.intraday && S.intraday.symbols && S.intraday.symbols[ZKEY(curSym())]) || null;
 const intraAge = () => (S.intraday && S.intraday.builtAt ? minsAgo(Date.parse(S.intraday.builtAt)) : null);
-function symSelect() {
-  const keys = Object.keys((S.intraday && S.intraday.symbols) || {}).map(FAM_OF);
-  if (keys.length < 2) return '';
-  return `<select data-sym aria-label="${t().sym}">${keys.map((k) => `<option ${k === curSym() ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>`;
-}
+function symSelect() { return planSymSelect(curSym()); }
 function staleBox(min, fn) { return min != null && min > 45 ? `<div class="stalebox">${ic('wifi-off')}<span>${esc(fn(t().ago(min)))}</span></div>` : ''; }
 
 // ---------- tarjeta generica ----------

@@ -138,7 +138,7 @@ export const T = {
     custT: 'Tarjetas de este modo', custP: 'Elige qué ves en cada momento del día.', custRedo: 'Rehacer el arranque guiado',
     cards: { puerta: 'La puerta', plan: 'Plan del día', estado: 'Cómo llegas', huella: 'Huella de riesgo', noticias: 'Noticias', zonas: 'Mapa de zonas', sesgo: 'Sesgo', escenarios: 'Escenarios A y B', rutina: 'Tu rutina', reglas: 'Tus reglas', movil: 'En tu teléfono', ficha: 'Ficha del trade', vivo: 'En vivo', guardian: 'Guardián de cuentas', tamano: 'Tamaño que se gana', dia: 'Cómo va el día', tudia: 'Tu día', cierre: 'Resumen al cierre', revdia: 'Revisión del día', racha: 'Racha', setups: 'Setups', pregunta: 'Pregúntale a tu journal', dinero: 'Dinero y cuentas', ritual: 'Ritual de noche', lab: 'Lab' },
     stale: (t) => `Datos de ${t}`, zonesStale: (t) => `Las zonas son de ${t}: el plan intradía no se ha actualizado.`, planStale: (t) => `Este plan es de ${t}: los agentes que lo escriben no han corrido desde entonces.`,
-    planCrypto: 'Plan cripto', sym: 'Mercado',
+    planCrypto: 'Plan cripto', sym: 'Mercado', planWhy: 'Por qué', planZone: 'Mejor zona', planNoSym: (x) => `El plan de hoy no trae ${x}.`,
     // estado
     estP: 'Antes de abrir: ¿cómo llegas hoy?', estSleep: 'Sueño', estMood: 'Ánimo', estStake: 'Presión por el dinero', estLow: 'Hoy llegas cansado o presionado: opera a medio riesgo o no operes.', estOk: 'Llegas bien. Sigue tu plan.', estSave: 'Guardar', estSaved: 'Check-in guardado.',
     // huella
@@ -335,7 +335,7 @@ export const T = {
     custT: 'Cards in this mode', custP: 'Choose what you see at each moment of the day.', custRedo: 'Redo the guided setup',
     cards: { puerta: 'The gate', plan: "Today's plan", estado: 'How you show up', huella: 'Risk footprint', noticias: 'News', zonas: 'Zone map', sesgo: 'Bias', escenarios: 'Scenarios A and B', rutina: 'Your routine', reglas: 'Your rules', movil: 'On your phone', ficha: 'Trade ticket', vivo: 'Live', guardian: 'Account guardian', tamano: 'Earned size', dia: 'How the day is going', tudia: 'Your day', cierre: 'Close summary', revdia: "Today's review", racha: 'Streak', setups: 'Setups', pregunta: 'Ask your journal', dinero: 'Money and accounts', ritual: 'Night ritual', lab: 'Lab' },
     stale: (t) => `Data from ${t}`, zonesStale: (t) => `The zones are from ${t}: the intraday plan has not updated.`, planStale: (t) => `This plan is from ${t}: the agents that write it have not run since.`,
-    planCrypto: 'Crypto plan', sym: 'Market',
+    planCrypto: 'Crypto plan', sym: 'Market', planWhy: 'Why', planZone: 'Best zone', planNoSym: (x) => `Today's plan does not cover ${x}.`,
     estP: 'Before you open: how do you show up today?', estSleep: 'Sleep', estMood: 'Mood', estStake: 'Money pressure', estLow: 'You are tired or under pressure today: trade at half risk or do not trade.', estOk: 'You show up well. Follow your plan.', estSave: 'Save', estSaved: 'Check-in saved.',
     hP: 'How much this moment looks like the ones that cost you.', hLow: 'Calm', hMid: 'Careful', hHigh: 'Better wait',
     hF: { lost: 'You lost an account today', estado: 'You are tired or under pressure', asia: 'Asia or night session', loss: 'You lost less than 30 min ago', fast: 'Another trade less than 10 min ago', noplan: 'The plan gives no entry (WAIT or old)', nml: 'Price far from your zones' },
