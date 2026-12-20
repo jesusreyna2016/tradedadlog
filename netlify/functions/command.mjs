@@ -9,6 +9,9 @@
 //   POST /api/command?action=pause     { start:true, min, reason, lossId } | { end:'done'|'early' }
 //   POST /api/command?action=review    { id, setup, emotion, kept, note }
 //   POST /api/command?action=week      { week:'YYYY-MM-DD' (lunes), good, change, rule }   reflexion semanal
+//   POST /api/command?action=estado    { sleep, mood, stake }          check-in de como llegas hoy (1 a 5)
+//   POST /api/command?action=ritual    { done:true }                   ritual de noche hecho
+//   POST /api/command?action=buy       { start:true, why } | { end:'cancel'|'buy' }   pausa antes de comprar otra cuenta
 //   GET  /api/command?action=bars&fam=NQ&from=ms&to=ms  -> velas de 5m de futuros (bus del Session Analyst)
 //
 // Todo se guarda en Netlify Blobs (store 'command'):
@@ -16,6 +19,7 @@
 //   day:<fecha>   -> { gate, fichas, pause, pauses } del dia de Chicago
 //   reviews       -> { <tradeId>: { setup, emotion, kept, note, at } }
 //   fichas        -> [ficha] las ultimas 500 de todos los dias (el journal las cruza con los trades)
+//   estados       -> { <fecha>: { sleep, mood, stake } } check-in de cada dia (para estado contra resultados)
 //   gatelog       -> { <fecha>: openAt } a que hora se abrio la puerta cada dia (para el costo de no seguirte)
 //   weeks         -> { <lunes>: { good, change, rule, at } } reflexion de la revision semanal
 //   bars:<dia>    -> velas de 5m de un dia UTC ya cerrado (copia del bus, no cambia)
@@ -46,7 +50,14 @@ const KEEP_DAYS = 62;            // cuanto historial se guarda en la cache de tr
 const REFRESH_MS = 3 * 60e3;     // como mucho un refresco a MFP cada 3 min
 const MAX_ACCTS = 12;
 
-export const DEFAULT_SETTINGS = { lang: 'es', name: '', riskUsd: 200, dayLossUsd: 500, maxTrades: 5, pauseMin: 15, autoPause: true, why: '' };
+export const DEFAULT_SETTINGS = {
+  lang: 'es', name: '', riskUsd: 200, dayLossUsd: 500, maxTrades: 5, pauseMin: 15, autoPause: true, why: '',
+  cardsOff: [], focusR: false, accountPrice: 0, sessions: [], blocks: [], ritualHour: '', avatar: '', rulesOn: [], onboarded: false
+};
+const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const cleanSpans = (v, max) => (Array.isArray(v) ? v : []).slice(0, max)
+  .map((x) => ({ from: str(x && x.from, 5), to: str(x && x.to, 5), name: str(x && x.name, 40) }))
+  .filter((x) => HM.test(x.from) && HM.test(x.to));
 export const GATE_IDS = ['plan', 'zones', 'risk', 'news', 'state'];
 
 // Fecha de Chicago (la hora del dueño) para agrupar el dia
@@ -71,6 +82,16 @@ export function cleanSettings(body, prev = DEFAULT_SETTINGS) {
     pauseMin: Math.round(num(b.pauseMin, 1, 240, prev.pauseMin)),
     autoPause: b.autoPause === undefined ? prev.autoPause : !!b.autoPause,
     why: b.why === undefined ? prev.why : str(b.why, 400),
+    cardsOff: b.cardsOff === undefined ? prev.cardsOff : (Array.isArray(b.cardsOff) ? b.cardsOff : []).slice(0, 60).map((x) => str(x, 20)),
+    focusR: b.focusR === undefined ? prev.focusR : !!b.focusR,
+    accountPrice: b.accountPrice === undefined ? prev.accountPrice : num(b.accountPrice, 0, 100000, prev.accountPrice),
+    sessions: b.sessions === undefined ? prev.sessions : cleanSpans(b.sessions, 6),
+    blocks: b.blocks === undefined ? prev.blocks : cleanSpans(b.blocks, 12),
+    ritualHour: b.ritualHour === undefined ? prev.ritualHour : (HM.test(String(b.ritualHour)) ? String(b.ritualHour) : ''),
+    // foto de perfil: jpeg pequeño en data URL (el navegador la recorta a 160 px)
+    avatar: b.avatar === undefined ? prev.avatar : (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(String(b.avatar)) && String(b.avatar).length <= 60000 ? String(b.avatar) : ''),
+    rulesOn: b.rulesOn === undefined ? prev.rulesOn : (Array.isArray(b.rulesOn) ? b.rulesOn : []).slice(0, 20).map((x) => str(x, 20)),
+    onboarded: b.onboarded === undefined ? prev.onboarded : !!b.onboarded,
     // desde cuando cuentan las reglas de ficha y puerta (la primera vez que se guardan los ajustes)
     since: prev.since || Date.now()
   };
@@ -153,7 +174,7 @@ async function loadBars(store, fam, from, to, now) {
   return { sym, bars: out.filter((r, i) => i === 0 || r[0] !== out[i - 1][0]) };
 }
 
-const emptyDay = () => ({ gate: { checks: [], openAt: null }, fichas: [], pause: null, pauses: [] });
+const emptyDay = () => ({ gate: { checks: [], openAt: null }, fichas: [], pause: null, pauses: [], estado: null, ritualAt: null, buy: null });
 
 async function readJSON(store, key, d) {
   try { return (await store.get(key, { type: 'json' })) ?? d; } catch (e) { return d; }
@@ -237,6 +258,7 @@ export default async (req) => {
         day: day || emptyDay(),
         reviews,
         weeks,
+        payouts: snap.payouts || [], lostAt: snap.lostAt || null,
         accounts: (snap.accounts || []).map((a) => ({
           id: a.id, name: a.name, number: a.number, stage: a.stage, status: a.status, balance: a.balance, startingBalance: a.startingBalance,
           // guardian: margen al limite diario y al drawdown que da MFP, dias antes de inactividad y lo abierto
@@ -253,6 +275,7 @@ export default async (req) => {
       const from = now - days * DAY_MS;
       out.fichas = (await readJSON(store, 'fichas', [])).filter((f) => f.at > from);
       out.gates = await readJSON(store, 'gatelog', {});
+      out.estados = await readJSON(store, 'estados', {});
       return json(out);
     }
     if (req.method === 'GET' && action === 'bars') {
@@ -297,19 +320,34 @@ export default async (req) => {
     // lo demas vive en el dia de hoy (Chicago)
     const day = { ...emptyDay(), ...(await readJSON(store, dayKey, {})) };
     if (action === 'gate') {
-      const checks = (Array.isArray(body.checks) ? body.checks : []).filter((c) => GATE_IDS.includes(c));
+      // los 5 puntos fijos mas las reglas aceptadas ('r:<id>'), que la pagina tambien exige
+      const checks = (Array.isArray(body.checks) ? body.checks : []).filter((c) => GATE_IDS.includes(c) || /^r:[a-z0-9]{1,16}$/.test(c)).slice(0, 20);
       day.gate = { checks: [...new Set(checks)], openAt: day.gate.openAt };
       if (body.open === true) {
-        if (day.gate.checks.length < GATE_IDS.length) return json({ error: 'gate-incomplete' }, 400);
+        if (GATE_IDS.some((g) => !day.gate.checks.includes(g))) return json({ error: 'gate-incomplete' }, 400);
         if (day.pause && day.pause.until > now) return json({ error: 'paused' }, 409);
         const news = await readJSON(getStore('cc'), 'news', null);
-        const lock = newsLock(news && news.events, now);
+        // ForexFactory solo trae la semana en curso; Nasdaq (eventsAhead) cubre los dias que siguen
+        const lock = newsLock([...((news && news.events) || []), ...((news && news.eventsAhead) || [])], now);
         if (lock) return json({ error: 'news', lock }, 409);
         day.gate.openAt = now;
         const log = await readJSON(store, 'gatelog', {});
         if (!log[today]) { log[today] = now; await store.setJSON('gatelog', log); }
       }
       if (body.open === false) day.gate.openAt = null;
+    } else if (action === 'estado') {
+      const k = (v) => Math.round(num(v, 1, 5, 3));
+      day.estado = { sleep: k(body.sleep), mood: k(body.mood), stake: k(body.stake), at: now };
+      const all = await readJSON(store, 'estados', {});
+      all[today] = day.estado;
+      const keys = Object.keys(all).sort();
+      for (const x of keys.slice(0, Math.max(0, keys.length - 120))) delete all[x];
+      await store.setJSON('estados', all);
+    } else if (action === 'ritual') {
+      day.ritualAt = body.done === false ? null : now;
+    } else if (action === 'buy') {
+      if (body.start) day.buy = { startAt: now, until: now + 10 * 60e3, why: str(body.why, 300) };
+      else if (day.buy) { day.buy = { ...day.buy, endAt: now, end: body.end === 'buy' ? 'buy' : 'cancel' }; }
     } else if (action === 'ficha') {
       const f = cleanFicha(body);
       if (!f) return json({ error: 'ficha-invalid' }, 400);

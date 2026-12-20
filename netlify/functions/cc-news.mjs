@@ -54,6 +54,11 @@ function etTs(ymd, hh, mm){
   return guess - h * 3600e3;
 }
 
+// Toda llamada afuera tiene tiempo limite. Sin esto, una fuente que no contesta (Nasdaq o un RSS) dejaba
+// colgada esta funcion hasta el limite de Netlify, y con ella a sa-bus-snapshot, intraday-cron y
+// tos-health, que la llaman por dentro (dic 2026: snapshot y plan intradia parados desde el 17).
+const tfetch = (url, init = {}, ms = 4000) => fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
+
 function etYmd(ts){
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(ts));
 }
@@ -64,7 +69,7 @@ async function fetchEarnings(){
   const out = [];
   const seen = new Set();
   await Promise.all(days.map(async (ymd) => {
-    const r = await fetch('https://api.nasdaq.com/api/calendar/earnings?date=' + ymd, {
+    const r = await tfetch('https://api.nasdaq.com/api/calendar/earnings?date=' + ymd, {
       headers: { 'user-agent': 'Mozilla/5.0 (TradeDadLog Command Center)', 'accept': 'application/json' }
     });
     if(!r.ok) throw new Error('nasdaq ' + r.status);
@@ -105,7 +110,7 @@ async function fetchAhead(){
   for(let i = 0; i < AHEAD_DAYS; i++) days.push(etYmd(Date.now() + i * 86400e3));
   const out = [], seenAhead = new Set();
   await Promise.all(days.map(async (ymd) => {
-    const r = await fetch('https://api.nasdaq.com/api/calendar/economicevents?date=' + ymd, {
+    const r = await tfetch('https://api.nasdaq.com/api/calendar/economicevents?date=' + ymd, {
       headers: { 'user-agent': 'Mozilla/5.0 (TradeDadLog Command Center)', 'accept': 'application/json' }
     });
     if(!r.ok) throw new Error('nasdaq econ ' + r.status);
@@ -173,7 +178,7 @@ async function fetchHeadlines(){
   const since = Date.now() - 24 * 3600e3;
   const lists = await Promise.all(HEADLINE_FEEDS.map(async (u) => {
     try {
-      const r = await fetch(u, { headers: { 'user-agent': 'Mozilla/5.0 (TradeDadLog Command Center)' } });
+      const r = await tfetch(u, { headers: { 'user-agent': 'Mozilla/5.0 (TradeDadLog Command Center)' } }, 3500);
       if(!r.ok) return [];
       const xml = await r.text();
       const items = xml.split(/<item[\s>]/).slice(1);
@@ -208,7 +213,7 @@ async function fetchHeadlines(){
 }
 
 async function fetchFF(){
-  const r = await fetch(FF_URL, {
+  const r = await tfetch(FF_URL, {
     headers: { 'user-agent': 'Mozilla/5.0 (TradeDadLog Command Center)', 'accept': 'application/json' }
   });
   if(!r.ok) throw new Error('ff ' + r.status);

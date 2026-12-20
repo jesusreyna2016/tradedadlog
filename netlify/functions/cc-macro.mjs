@@ -35,7 +35,7 @@ const r2 = (x, d = 2) => (x == null || !isFinite(x) ? null : Math.round(x * 10 *
 
 async function chart(sym, interval, range){
   const u = 'https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(sym) + '?interval=' + interval + '&range=' + range;
-  const r = await fetch(u, { headers: UA });
+  const r = await fetch(u, { headers: UA, signal: AbortSignal.timeout(4000) });
   if(!r.ok) throw new Error('yahoo ' + sym + ' ' + r.status);
   const res = (await r.json())?.chart?.result?.[0];
   if(!res || !res.timestamp) throw new Error('yahoo ' + sym + ' empty');
@@ -129,7 +129,7 @@ async function cot(){
   const codes = Object.values(COT_CODES).map((c) => "'" + c + "'").join(',');
   const u = 'https://publicreporting.cftc.gov/resource/6dca-aqww.json?$where=' + encodeURIComponent('cftc_contract_market_code in(' + codes + ')') +
     '&$order=report_date_as_yyyy_mm_dd%20DESC&$limit=1000&$select=report_date_as_yyyy_mm_dd,cftc_contract_market_code,noncomm_positions_long_all,noncomm_positions_short_all,open_interest_all';
-  const r = await fetch(u, { headers: UA });
+  const r = await fetch(u, { headers: UA, signal: AbortSignal.timeout(4000) });
   if(!r.ok) throw new Error('cftc ' + r.status);
   const rows = await r.json();
   const out = {};
@@ -159,7 +159,7 @@ async function cot(){
 //   ethBtc      -> fuerza relativa ETH contra BTC
 //   fearGreed   -> sentimiento (alternative.me), hoy vs ayer
 async function getJson(u){
-  const r = await fetch(u, { headers: UA });
+  const r = await fetch(u, { headers: UA, signal: AbortSignal.timeout(4000) });
   if(!r.ok) throw new Error(new URL(u).hostname + ' ' + r.status);
   return r.json();
 }
