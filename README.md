@@ -22,6 +22,11 @@ Private command center (owner only): landing, home with today's plan, the gate, 
   - Journal: what the indicators showed at entry (`entry`), optional screenshot (`shot`), free-text questions answered from the trades (no AI) and the Coach agreement from the latest review (`coach`).
   - Home: 9 cards per mode to start, cards can be turned on, moved and widened (saved in settings), quotes per mode rotate every 20 s, and the watcher pushes high-impact news 15 min ahead and the night ritual at its hour.
   - Calm, supportive wording across the page and the phone alerts, in Spanish and English.
+- v4 (demo parity and indicator data):
+  - Every mode opens with a headline and three numbers, a live or old data pill, and a sharp move banner from Blobs `cc` `shock` (`action=shock`). Live cards show how fresh their data is; cards can be moved up, moved down or removed from their header. The gate, risk footprint, day close and cost of not following yourself are fixed.
+  - Cards from the demo that were missing: cost of not following yourself (real against rules-only curve), zone alert, accounts. Gate items match the demo (closed 5m candle instead of news) with a breathing minute and an open state; a lost account closes the gate and starts a 4 h pause. Size steps up to 1.5x after 5 clean days. Monthly cap for buying accounts (`monthCap`), dismissable rule proposals (`rulesOff`), night ritual history (`ritlog`).
+  - Indicators: market read from `live/market.json` (`action=market`, 3 min cache) and Scalp CC signals from `scalp-cc-bus/signals/<UTC day>.jsonl` with the measured edge from `live/edge.json` (`action=signals&fam=`). The day timeline adds VWAP crosses and the return to the day open. Reviews of today's trades also go to the Coach through `/api/tos-capture`.
+  - The Lab card is compact by default; the detail opens on tap.
 
 ## Develop
 ```

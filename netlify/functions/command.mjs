@@ -18,6 +18,9 @@
 //   GET  /api/command?action=pulse&fam=NQ -> sesgo de cada vela de 5 min (ultima hora) y como va el dia (TDL Feed)
 //   GET  /api/command?action=entry&fam=NQ&t=ms -> lo que marcaban tus indicadores en la vela de 5 min antes de entrar
 //   GET  /api/command?action=shot&id=<trade>  -> captura del trade   POST action=shot { id, data } (data vacio la borra)
+//   GET  /api/command?action=market       -> lectura de tus indicadores por mercado (trader-os-bus live/market.json)
+//   GET  /api/command?action=signals&fam=NQ -> ultimas senales de Scalp CC y la ventaja medida de cada setup
+//   GET  /api/command?action=shock        -> movimientos fuera de lo normal de la ultima hora (cc-shock)
 //   GET  /api/command?action=coach        -> estado del Coach y el acuerdo de su ultima review
 //   GET  /api/command?action=lab          -> resumen del Lab (reglas con ventaja, candidatas, estadisticas), cache 30 min
 //   GET  /api/command?action=health       -> salud de los datos: el contrato de tos-health y la frescura de cada fuente
@@ -29,6 +32,7 @@
 //   fichas        -> [ficha] las ultimas 500 de todos los dias (el journal las cruza con los trades)
 //   estados       -> { <fecha>: { sleep, mood, stake } } check-in de cada dia (para estado contra resultados)
 //   gatelog       -> { <fecha>: openAt } a que hora se abrio la puerta cada dia (para el costo de no seguirte)
+//   ritlog        -> { <fecha>: at } noches en que cerraste el dia con el ritual (120 dias)
 //   weeks         -> { <lunes>: { good, change, rule, at } } reflexion de la revision semanal
 //   scen          -> { <fecha>:<mercado>: { a, b } } como salieron los escenarios del plan
 //   bars:<dia>    -> velas de 5m de un dia UTC ya cerrado (copia del bus, no cambia)
@@ -63,13 +67,13 @@ const MAX_ACCTS = 12;
 
 export const DEFAULT_SETTINGS = {
   lang: 'es', name: '', riskUsd: 200, dayLossUsd: 500, maxTrades: 5, pauseMin: 15, autoPause: true, why: '',
-  cardsOff: [], cardsOn: [], cardOrder: {}, cardSize: {}, focusR: false, accountPrice: 0, sessions: [], blocks: [], ritualHour: '', avatar: '', rulesOn: [], onboarded: false
+  cardsOff: [], cardsOn: [], cardOrder: {}, cardSize: {}, monthCap: 0, rulesOff: [], focusR: false, accountPrice: 0, sessions: [], blocks: [], ritualHour: '', avatar: '', rulesOn: [], onboarded: false
 };
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const cleanSpans = (v, max) => (Array.isArray(v) ? v : []).slice(0, max)
   .map((x) => ({ from: str(x && x.from, 5), to: str(x && x.to, 5), name: str(x && x.name, 40) }))
   .filter((x) => HM.test(x.from) && HM.test(x.to));
-export const GATE_IDS = ['plan', 'zones', 'risk', 'news', 'state'];
+export const GATE_IDS = ['plan', 'zones', 'confirm', 'risk', 'state'];
 
 // Fecha de Chicago (la hora del dueño) para agrupar el dia
 export const chicagoDate = (ms = Date.now()) =>
@@ -99,6 +103,9 @@ export function cleanSettings(body, prev = DEFAULT_SETTINGS) {
     cardOrder: b.cardOrder === undefined ? (prev.cardOrder || {}) : Object.fromEntries(['antes', 'durante', 'despues'].map((m) => [m, (Array.isArray(b.cardOrder && b.cardOrder[m]) ? b.cardOrder[m] : []).slice(0, 30).map((x) => str(x, 16)).filter(Boolean)])),
     cardSize: b.cardSize === undefined ? (prev.cardSize || {}) : Object.fromEntries(Object.entries(b.cardSize && typeof b.cardSize === 'object' ? b.cardSize : {}).slice(0, 60).filter(([k, v]) => /^(antes|durante|despues):[a-z]{2,16}$/.test(k) && (v === 'w' || v === 'n'))),
     focusR: b.focusR === undefined ? prev.focusR : !!b.focusR,
+    // tope de dinero para cuentas al mes y reglas propuestas que dejaste para despues
+    monthCap: b.monthCap === undefined ? (prev.monthCap || 0) : num(b.monthCap, 0, 1000000, prev.monthCap || 0),
+    rulesOff: b.rulesOff === undefined ? (prev.rulesOff || []) : (Array.isArray(b.rulesOff) ? b.rulesOff : []).filter((x) => typeof x === 'string' && /^[a-z0-9]{1,16}$/.test(x)).slice(0, 20),
     accountPrice: b.accountPrice === undefined ? prev.accountPrice : num(b.accountPrice, 0, 100000, prev.accountPrice),
     sessions: b.sessions === undefined ? prev.sessions : cleanSpans(b.sessions, 6),
     blocks: b.blocks === undefined ? prev.blocks : cleanSpans(b.blocks, 12),
@@ -350,6 +357,51 @@ async function coachOf(store, now) {
   return { coach: tr, agreement, reviewUrl: path ? `https://github.com/jesusreyna2016/trader-os-bus/blob/main/${path}` : null };
 }
 
+// ---------- lo que mandan tus indicadores: lectura del mercado (Cortex, zonas, perfil), senales de Scalp CC y shocks ----------
+const SCALP_RAW = 'https://raw.githubusercontent.com/jesusreyna2016/scalp-cc-bus/main';
+const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o && o[k] !== undefined && o[k] !== null && o[k] !== '').map((k) => [k, o[k]]));
+export function slimMarket(j) {
+  const out = { asOf: j && j.asOf, symbols: {} };
+  for (const [k, v] of Object.entries((j && j.symbols) || {})) {
+    const g = v.geo || {}, c = v.cortex || {}, z = v.zones || {}, st = v.struct || {};
+    out.symbols[k] = {
+      struct: pick(st, ['regime', 'align', 'cisd', 'po3', 'po3Dir']),
+      cortex: pick(c, ['asOf', 'phase', 'phaseDir', 'regime', 'read', 'adrPct', 'htf', 'days', 'story']),
+      zones: { ...pick(z, ['asOf', 'plan', 'planTxt', 'value', 'loc', 'pvah', 'ppoc', 'pval', 'adrPct', 'adrDone']), main: z.main ? pick(z.main, ['name', 'top', 'bot']) : null },
+      geo: pick(g, ['close', 'vwap', 'vah', 'poc', 'val', 'dvah', 'dpoc', 'dval', 'pdh', 'pdl', 'pwh', 'pwl', 'onh', 'onl', 'exU', 'exD', 'gzLong', 'gzShort', 'remPts', 'rangePct', 'dPos', 'smt', 'sweep', 'sweepAgo', 'emRegime', 'ibBrk', 'vix', 'vixRank', 'dvol', 'dvolRank']),
+      fvg: String(g.fvg || '').split(';').map((x) => x.trim()).filter(Boolean).slice(0, 12)
+    };
+  }
+  return out;
+}
+export function slimEdgeFile(j) {
+  return j ? { asOf: j.asOf, headline: j.headline, overall: j.overall || null, top: (j.topSetups || []).slice(0, 4), bySetup: j.bySetup || {}, gate: j.gate ? pick(j.gate, ['phase', 'rung', 'readyForLive', 'provisionalSegment']) : null, slNote: j.slInsight && j.slInsight.coachNote ? j.slInsight.coachNote : null } : null;
+}
+const SCALP_SYM = (fam) => (fam === 'ETH' || fam === 'BTC' ? fam + 'USDT' : fam);
+export function slimSignals(lines, fam, now, hours = 8) {
+  const sym = SCALP_SYM(fam);
+  const seen = new Set();
+  return lines.filter((x) => x && x.evt === 'signal' && x.sym === sym && now - +x.ts <= hours * 3600e3 && !seen.has(x.sigId || x.ts) && seen.add(x.sigId || x.ts))
+    .sort((a, b) => +b.ts - +a.ts).slice(0, 8)
+    .map((x) => { const r = x.raw || {}, n = (v) => (v === '' || v == null || !Number.isFinite(+v) ? null : +v);
+      return { id: x.sigId, ts: +x.ts, tf: r.tf, kind: r.kind, side: r.side, entry: n(r.entry), sl: n(r.sl), tp1: n(r.tp1), tp2: n(r.tp2), rr1: n(r.rr1), tier: r.tier || null, strength: r.strength || null, aligned: r.aligned === '1' }; });
+}
+async function scalpDay(store, day, now) {
+  const key = 'scalpsig:' + day;
+  const c = await readJSON(store, key, null);
+  if (c && now - c.at < 2 * 60e3) return c.lines;
+  try {
+    const r = await fetch(`${SCALP_RAW}/signals/${day}.jsonl?t=${now}`, { signal: AbortSignal.timeout(6000) });
+    if (!r.ok) throw new Error('http ' + r.status);
+    // se guardan solo los campos que usa la tarjeta, de las ultimas 12 h
+    const lines = (await r.text()).split('\n').map((x) => { try { return JSON.parse(x); } catch { return null; } })
+      .filter((x) => x && x.evt === 'signal' && now - +x.ts <= 12 * 3600e3)
+      .map((x) => ({ evt: x.evt, sym: x.sym, ts: x.ts, sigId: x.sigId, raw: pick(x.raw || {}, ['tf', 'kind', 'side', 'entry', 'sl', 'tp1', 'tp2', 'rr1', 'tier', 'strength', 'aligned']) }));
+    await store.setJSON(key, { at: now, lines });
+    return lines;
+  } catch (e) { return c ? c.lines : []; }
+}
+
 export default async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
@@ -395,6 +447,7 @@ export default async (req) => {
       out.fichas = (await readJSON(store, 'fichas', [])).filter((f) => f.at > from);
       out.gates = await readJSON(store, 'gatelog', {});
       out.estados = await readJSON(store, 'estados', {});
+      out.rituals = await readJSON(store, 'ritlog', {});
       return json(out);
     }
     if (req.method === 'GET' && action === 'bars') {
@@ -417,6 +470,20 @@ export default async (req) => {
     if (req.method === 'GET' && action === 'shot') {
       const id = str(url.searchParams.get('id'), 80);
       return json({ shot: id ? await readJSON(store, 'shot:' + id, null) : null });
+    }
+    if (req.method === 'GET' && action === 'market') {
+      return json({ market: await cachedRaw(store, 'marketcache', TOS_RAW + '/live/market.json', 3 * 60e3, now, slimMarket) });
+    }
+    if (req.method === 'GET' && action === 'signals') {
+      const fam = str(url.searchParams.get('fam'), 8).toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (!fam) return json({ error: 'fam' }, 400);
+      const [a, b, edge] = await Promise.all([scalpDay(store, utcDay(now - DAY_MS), now), scalpDay(store, utcDay(now), now), cachedRaw(store, 'edgecache', TOS_RAW + '/live/edge.json', 15 * 60e3, now, slimEdgeFile)]);
+      return json({ signals: slimSignals([...a, ...b], fam, now), edge });
+    }
+    if (req.method === 'GET' && action === 'shock') {
+      const sh = await readJSON(getStore('cc'), 'shock', null);
+      const list = ((sh && sh.active) || []).map((x) => ({ kind: x.kind, sym: x.sym, msg: x.msg, pct: x.pct, at: +(x.at || x.seenAt) || 0 }));
+      return json({ shock: list.filter((x) => now - x.at < 60 * 60e3).slice(0, 6) });
     }
     if (req.method === 'GET' && action === 'coach') {
       return json(await coachOf(store, now));
@@ -495,6 +562,10 @@ export default async (req) => {
       await store.setJSON('estados', all);
     } else if (action === 'ritual') {
       day.ritualAt = body.done === false ? null : now;
+      const rl = await readJSON(store, 'ritlog', {});
+      if (body.done === false) delete rl[today]; else rl[today] = now;
+      for (const k of Object.keys(rl)) if (k < chicagoDate(now - 120 * DAY_MS)) delete rl[k];
+      await store.setJSON('ritlog', rl);
     } else if (action === 'buy') {
       if (body.start) day.buy = { startAt: now, until: now + 10 * 60e3, why: str(body.why, 300) };
       else if (day.buy) { day.buy = { ...day.buy, endAt: now, end: body.end === 'buy' ? 'buy' : 'cancel' }; }
@@ -543,7 +614,7 @@ export default async (req) => {
         const min = Math.round(num(body.min, 1, 240, settings.pauseMin));
         // una perdida ya pausada no vuelve a pausar
         if (body.lossId && [day.pause, ...day.pauses].some((p) => p && p.lossId === String(body.lossId))) return json({ ok: true, day, skipped: 'already' });
-        day.pause = { startAt: now, until: now + min * 60e3, min, reason: body.reason === 'loss' ? 'loss' : 'manual', lossId: body.lossId ? str(body.lossId, 80) : null };
+        day.pause = { startAt: now, until: now + min * 60e3, min, reason: ['loss', 'lost'].includes(body.reason) ? body.reason : 'manual', lossId: body.lossId ? str(body.lossId, 80) : null };
       } else if (body.end && day.pause) {
         day.pauses = day.pauses.concat({ ...day.pause, endAt: now, end: body.end === 'early' ? 'early' : 'done' }).slice(-30);
         day.pause = null;

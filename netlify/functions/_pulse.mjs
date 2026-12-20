@@ -81,12 +81,16 @@ export function timeline(rows, nowMs = Date.now()) {
     }
   }
   let hod = null, lod = null, crosses = 0, side = 0;
+  const vwx = [];
   for (const r of R) {
     const h = g(r, 'h'), l = g(r, 'l'), c = g(r, 'c'), vw = g(r, 'vwap');
     if (h != null && (!hod || h > hod.v)) hod = { v: h, t: r[0] };
     if (l != null && (!lod || l < lod.v)) lod = { v: l, t: r[0] };
-    if (vw != null) { const s = c > vw ? 1 : c < vw ? -1 : 0; if (s && side && s !== side) crosses++; if (s) side = s; }
+    if (vw != null) { const s = c > vw ? 1 : c < vw ? -1 : 0; if (s && side && s !== side) { crosses++; vwx.push({ k: 'vwap', up: s > 0, t: r[0] }); } if (s) side = s; }
   }
+  // las ultimas 3 veces que cruzo el VWAP y la primera vez que volvio a la apertura del dia (TDO)
+  ev.push(...vwx.slice(-3));
+  for (const r of R.slice(1)) { const d = g(r, 'do'), h = g(r, 'h'), l = g(r, 'l'); if (d != null && h != null && l != null && l <= d && h >= d) { ev.push({ k: 'do', v: d, t: r[0] }); break; } }
   // lo mas cerca del precio ahora
   const c = g(last, 'c');
   const levels = [...HIGHS, ...LOWS, 'vwap', 'do'].map((k) => [k, g(last, k)]).filter(([, v]) => v != null);
