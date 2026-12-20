@@ -446,9 +446,12 @@ function zoneOpts(fam) {
   }
   return out;
 }
+const DIR_OF = (d) => { d = String(d || '').toUpperCase(); return d === 'LONG' || d === 'ALCISTA' ? 'LONG' : d === 'SHORT' || d === 'BAJISTA' ? 'SHORT' : d ? 'NEUTRAL' : null; };
 function biasOf(fam) {
+  const pb = S.pulse[fam] && S.pulse[fam].bias;
+  if (pb && minsAgo(pb.t) <= 20) return pb.dir === 'NEUTRAL' ? null : pb.dir;
   const zi = S.intraday && S.intraday.symbols && S.intraday.symbols[ZKEY(fam)];
-  const d = zi && zi.bias && String(zi.bias.dir || '').toUpperCase();
+  const d = DIR_OF(zi && zi.bias && zi.bias.dir);
   return d === 'LONG' || d === 'SHORT' ? d : null;
 }
 const againstBias = (f) => { const b = biasOf(f.fam); return !!b && ((b === 'LONG' && f.side === 'short') || (b === 'SHORT' && f.side === 'long')); };
@@ -1177,11 +1180,11 @@ async function togglePush() {
 // ================= v3: modos, tarjetas de la demo, progreso =================
 const MODES = ['antes', 'durante', 'despues'];
 const MODE_CARDS = {
-  antes: ['puerta', 'plan', 'estado', 'huella', 'noticias', 'contexto', 'zonas', 'sesgo', 'escenarios', 'rutina', 'reglas', 'movil'],
+  antes: ['puerta', 'plan', 'estado', 'huella', 'noticias', 'contexto', 'pulso', 'zonas', 'sesgo', 'escenarios', 'rutina', 'reglas', 'movil'],
   durante: ['ficha', 'huella', 'vivo', 'tudia', 'guardian', 'zonas', 'sesgo', 'noticias', 'tamano', 'dia', 'puerta'],
-  despues: ['cierre', 'tudia', 'revdia', 'racha', 'setups', 'pregunta', 'dinero', 'ritual', 'lab']
+  despues: ['cierre', 'tudia', 'revdia', 'racha', 'setups', 'pregunta', 'dinero', 'ritual', 'lab', 'salud']
 };
-const CARD_ICON = { contexto: 'scale', estado: 'heart-pulse', huella: 'gauge', zonas: 'layers', sesgo: 'compass', escenarios: 'git-branch', rutina: 'calendar-clock', reglas: 'list-checks', movil: 'smartphone', vivo: 'radio', tamano: 'sliders-horizontal', dia: 'sunrise', cierre: 'sunset', revdia: 'search-check', racha: 'flame', setups: 'book-open', pregunta: 'message-circle', dinero: 'piggy-bank', ritual: 'moon-star', lab: 'flask-conical' };
+const CARD_ICON = { contexto: 'scale', pulso: 'chart-line', salud: 'heart-pulse', estado: 'heart-pulse', huella: 'gauge', zonas: 'layers', sesgo: 'compass', escenarios: 'git-branch', rutina: 'calendar-clock', reglas: 'list-checks', movil: 'smartphone', vivo: 'radio', tamano: 'sliders-horizontal', dia: 'sunrise', cierre: 'sunset', revdia: 'search-check', racha: 'flame', setups: 'book-open', pregunta: 'message-circle', dinero: 'piggy-bank', ritual: 'moon-star', lab: 'flask-conical' };
 const today = () => S.data.today;
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* nada */ } };
@@ -1468,11 +1471,44 @@ function contextoCard() {
     <span class="small">${c.note}</span>`, { tools });
 }
 
+// ---------- pulso del mercado (velas de 5 min del TDL Feed) ----------
+S.pulse = {};
+async function loadPulse(fam, force) {
+  const c = S.pulse[fam];
+  if (!force && c && (c.loading || Date.now() - c.at < 4 * 60e3)) return c;
+  S.pulse[fam] = { ...(c || {}), loading: true, at: (c && c.at) || 0 };
+  try { const j = await api('pulse', { query: `&fam=${encodeURIComponent(fam)}` }); S.pulse[fam] = { ...j, at: Date.now() }; }
+  catch { S.pulse[fam] = { ...(c || {}), at: Date.now(), failed: true }; }
+  return S.pulse[fam];
+}
+// pide el pulso del mercado que se esta viendo y repinta cuando llega
+function wantPulse(fam) {
+  const c = S.pulse[fam];
+  if (c && (c.loading || Date.now() - c.at < 4 * 60e3)) return;
+  loadPulse(fam).then(() => { if (S.view === 'inicio') renderHome(); });
+}
+const LV = (k) => t().lvl[k] || k;
+
 // ---------- sesgo ----------
 function sesgoCard() {
-  const l = t(), zi = zInfo(), tools = symSelect();
-  if (!zi || !zi.bias) return card('sesgo', `<p class="mute">${l.zonesNone}</p>`, { tools });
-  const b = zi.bias, dir = String(b.dir || 'NEUTRAL').toUpperCase();
+  const l = t(), fam = curSym(), tools = symSelect();
+  wantPulse(fam);
+  const pb = S.pulse[fam] && S.pulse[fam].bias;
+  if (pb) {
+    const dir = pb.dir, age = minsAgo(pb.t);
+    const pos = Math.max(0, Math.min(100, ((pb.score + 7) / 14) * 100));
+    const votes = Object.entries(pb.votes || {});
+    return card('sesgo', `${age > 20 ? `<div class="stalebox">${ic('wifi-off')}<span>${esc(l.bOld(l.ago(age)))}</span></div>` : ''}
+      <div class="row"><b style="font:800 22px var(--display)" class="${dir === 'LONG' ? 'up' : dir === 'SHORT' ? 'down' : ''}">${l.bDir[dir]}</b><span class="tag num">${pb.score > 0 ? '+' : ''}${pb.score} / 7</span></div>
+      <div class="meter" aria-hidden="true"><i style="left:${pos}%"></i></div>
+      <div class="strip" role="img" aria-label="${esc(l.bStrip)}">${(pb.strip || []).map((x) => `<i class="${x.dir === 'LONG' ? 'su' : x.dir === 'SHORT' ? 'sd' : 'sn'}" title="${chiHM(x.t)} · ${x.score > 0 ? '+' : ''}${x.score}"></i>`).join('')}</div>
+      <p class="small" style="margin:0">${l.bStrip}</p>
+      <div class="votes">${votes.map(([k, v]) => `<span class="${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${esc(l.bVote[k] || k)} ${v > 0 ? '▲' : v < 0 ? '▼' : '·'}</span>`).join('')}</div>
+      <span class="small">${l.bEvery5}</span>`, { tools });
+  }
+  const zi = zInfo();
+  if (!zi || !zi.bias) return card('sesgo', `<p class="mute">${S.pulse[fam] && S.pulse[fam].loading ? l.replayLoading : l.zonesNone}</p>`, { tools });
+  const b = zi.bias, dir = DIR_OF(b.dir) || 'NEUTRAL';
   const pos = Math.max(0, Math.min(100, (+b.score || 0.5) * 100));
   return card('sesgo', `${staleBox(intraAge(), l.zonesStale)}
     <div class="row"><b style="font:800 22px var(--display)" class="${dir === 'LONG' ? 'up' : dir === 'SHORT' ? 'down' : ''}">${l.bDir[dir] || dir}</b><span class="tag">${esc(zi.verdict || '')}</span></div>
@@ -1602,10 +1638,31 @@ function tamanoCard() {
 }
 
 // ---------- como va el dia ----------
+function dayLines(d) {
+  const l = t(), out = [];
+  if (!d) return out;
+  for (const e of d.events || []) {
+    if (e.k === 'asia') out.push([null, l.dAsia(px(e.lo), px(e.hi))]);
+    else if (e.k === 'london') out.push([null, l.dLondon(px(e.lo), px(e.hi))]);
+    else if (e.k === 'ib') out.push([null, l.dIb(px(e.lo), px(e.hi))]);
+    else if (e.k === 'sweep') out.push([e.t, l.dSweep(LV(e.lvl), px(e.v))]);
+    else if (e.k === 'break') out.push([e.t, l.dBreak(LV(e.lvl), px(e.v))]);
+  }
+  if (d.hod && d.lod) out.push([null, l.dHiLo(px(d.hod.v), chiHM(d.hod.t), px(d.lod.v), chiHM(d.lod.t))]);
+  if (d.vwapCrosses != null) out.push([null, l.dVwap(d.vwapCrosses)]);
+  if (d.near) out.push([d.at, l.dNow(px(d.last), Math.abs(d.near.d) < 0.005 ? null : px(Math.abs(d.near.d)), d.near.d >= 0 ? l.dAbove : l.dBelow, LV(d.near.k))]);
+  return out;
+}
 function diaCard() {
-  const l = t(), zi = zInfo(), tools = symSelect();
+  const l = t(), zi = zInfo(), fam = curSym(), tools = symSelect();
+  wantPulse(fam);
   setTimeout(mountDia, 0);
-  return card('dia', `${zi && zi.rangePct != null ? `<p style="margin:0">${esc(l.dP(Math.round(zi.rangePct), zi.regime || ''))}</p>` : ''}<div class="lw sm" id="diaChart"><span class="lg">${l.replayLoading}</span></div><span class="small">${l.dLag}</span>`, { tools, w2: true });
+  const d = S.pulse[fam] && S.pulse[fam].day;
+  const lines = dayLines(d);
+  const rp = d && d.rangePct != null ? d.rangePct : zi && zi.rangePct != null ? Math.round(zi.rangePct) : null;
+  return card('dia', `${rp != null ? `<p style="margin:0">${esc(l.dP(rp, (zi && zi.regime) || ''))}</p>` : ''}
+    ${lines.length ? `<ol class="tline">${lines.map(([tm, x]) => `<li>${tm ? `<b class="num">${chiHM(tm)}</b> ` : ''}${esc(x)}</li>`).join('')}</ol>` : `<p class="mute small" style="margin:0">${S.pulse[fam] && S.pulse[fam].loading ? l.replayLoading : l.dNone}</p>`}
+    <div class="lw sm" id="diaChart"><span class="lg">${l.replayLoading}</span></div><span class="small">${d ? l.dLive(l.ago(minsAgo(d.at))) : l.dLag}</span>`, { tools, w2: true });
 }
 async function mountDia() {
   const el = $('#diaChart');
@@ -1779,9 +1836,64 @@ async function ritualDone() {
 }
 
 // ---------- lab ----------
+// ---------- pulso: todos los mercados de un vistazo ----------
+function pulsoCard() {
+  const l = t(), syms = (S.intraday && S.intraday.symbols) || {};
+  const keys = Object.keys(syms);
+  if (!keys.length) return card('pulso', `<p class="mute">${S.intraday === undefined ? l.replayLoading : l.zonesNone}</p>`, { w2: true });
+  const rows = keys.map((k) => {
+    const z = syms[k], fam = FAM_OF(k), pb = S.pulse[fam] && S.pulse[fam].bias;
+    const dir = pb && minsAgo(pb.t) <= 20 ? pb.dir : DIR_OF(z.bias && z.bias.dir) || 'NEUTRAL';
+    const hb = S.intraday.tvHealth && S.intraday.tvHealth[k];
+    const age = z.feedAgeMin != null ? +z.feedAgeMin : null;
+    return `<tr><td><b>${esc(fam)}</b></td><td class="num">${px(z.price)}</td><td class="${dir === 'LONG' ? 'up' : dir === 'SHORT' ? 'down' : ''}">${l.bDir[dir] || dir}</td><td>${esc(z.regime || '—')}</td><td><span class="tag ${verdictOf(z.verdict) === 'GO' ? 'up' : ''}">${esc(z.verdict || '—')}</span></td><td class="small ${age != null && age > 30 ? 'warn' : ''}">${age != null ? esc(l.ago(age)) : hb && hb.status ? esc(hb.status) : '—'}</td></tr>`;
+  }).join('');
+  return card('pulso', `<div class="tscroll"><table class="ptable"><thead><tr><th>${l.sym}</th><th>${l.pPrice}</th><th>${l.pBias}</th><th>${l.bRegime}</th><th>${l.pVerdict}</th><th>${l.pFeed}</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <span class="small">${l.pNote}</span>`, { w2: true });
+}
+
+// ---------- salud de los datos ----------
+S.health = undefined;
+async function loadHealth() { try { S.health = await api('health'); } catch { S.health = null; } }
+function saludCard() {
+  const l = t();
+  if (S.health === undefined) { S.health = null; loadHealth().then(() => { if (S.view === 'inicio') renderHome(); }); }
+  const H = S.health || {};
+  const rowsSrc = [
+    [l.hsPlan, S.plan && planTime(S.plan), 18 * 60],
+    [l.hsIntra, H.intradayAt ? Date.parse(H.intradayAt) : S.intraday && S.intraday.builtAt ? Date.parse(S.intraday.builtAt) : null, 45],
+    [l.hsBias, S.pulse[curSym()] && S.pulse[curSym()].bias && S.pulse[curSym()].bias.t, 20],
+    [l.hsNews, H.newsAt || (S.news && S.news.fetchedAt), 60],
+    [l.hsMacro, S.macro && S.macro.generatedAt ? Date.parse(S.macro.generatedAt) : null, 45],
+    [l.hsMfp, H.mfpAt || S.data.accountsAt, 15]
+  ];
+  const tone = (age, lim) => (age == null ? 'warn' : age <= lim ? 'up' : age <= lim * 3 ? 'warn' : 'down');
+  const mk = (label, ms, lim) => { const age = ms ? minsAgo(ms) : null; return `<li><span>${esc(label)}</span><span class="small ${tone(age, lim)}">${age == null ? l.hsNoData : esc(l.ago(age))}</span></li>`; };
+  const bus = H.bus && H.bus.items ? H.bus.items.filter((x) => x.status === 'bad' || x.status === 'warn') : [];
+  const closed = H.bus && H.bus.marketOpen === false;
+  return card('salud', `<ul class="list">${rowsSrc.map((r) => mk(...r)).join('')}</ul>
+    ${H.mfpBudget ? `<p class="small" style="margin:0">${esc(l.hsBudget(H.mfpBudget.used, H.mfpBudget.cap))}</p>` : ''}
+    ${bus.length ? `<p class="small warn" style="margin:0">${esc(l.hsBus(bus.map((x) => x.label).join(', ')))}</p>` : H.bus ? `<p class="small" style="margin:0">${closed ? l.hsClosed : l.hsBusOk}</p>` : ''}
+    <span class="small">${l.hsNote}</span>`);
+}
+
+// ---------- lab dentro de la web ----------
+S.lab = undefined;
+async function loadLab() { try { S.lab = (await api('lab')).lab || null; } catch { S.lab = null; } }
 function labCard() {
   const l = t();
-  return card('lab', `<p class="small" style="margin:0">${l.labP}</p><div class="gatefoot"><a class="btn sm" href="/lab.html">${ic('flask-conical')}${l.labOpen}</a></div>`);
+  if (S.lab === undefined) { S.lab = null; loadLab().then(() => { if (S.view === 'inicio') renderHome(); }); }
+  const lab = S.lab;
+  const foot = `<div class="gatefoot"><a class="btn sm ghost" href="/lab.html">${ic('flask-conical')}${l.labOpen}</a></div>`;
+  if (!lab) return card('lab', `<p class="small" style="margin:0">${l.labP}</p>${foot}`);
+  const c = lab.counts || {};
+  const item = (x) => `<li><span><b>${esc(l.famName[x.fam] || x.fam)}</b><br><span class="small">${esc(String(x.var || '').split('|').join(' · '))}${x.when && Object.keys(x.when).length ? ' · ' + esc(Object.entries(x.when).map(([k, v]) => k + ' ' + v).join(', ')) : ''}</span></span><span class="small" style="text-align:right">${esc(l.labLine(x.n, x.winPct, x.expR))}</span></li>`;
+  return card('lab', `<p class="small" style="margin:0">${l.labP}</p>
+    <div class="kpis3"><div><span>${l.labEdge}</span><b class="up">${c.edge || 0}</b></div><div><span>${l.labCand}</span><b>${c.candidato || 0}</b></div><div><span>${l.labDead}</span><b class="mute">${c.muerta || 0}</b></div></div>
+    ${(lab.edge || []).length ? `<p class="small" style="margin:6px 0 0"><b>${l.labEdgeT}</b></p><ul class="list">${lab.edge.map(item).join('')}</ul>` : `<p class="mute small" style="margin:0">${l.labNoEdge}</p>`}
+    ${(lab.candidates || []).length ? `<p class="small" style="margin:6px 0 0"><b>${l.labCandT}</b></p><ul class="list">${lab.candidates.slice(0, 3).map(item).join('')}</ul>` : ''}
+    ${(lab.stats || []).length ? `<p class="small" style="margin:6px 0 0"><b>${l.labStatsT}</b></p><ul class="list">${lab.stats.slice(0, 4).map((x) => `<li><span>${esc(x.name)}</span><span class="small">${esc(l.labStat[x.status] || x.status)}</span></li>`).join('')}</ul>` : ''}
+    <span class="small">${lab.asOf ? esc(l.labAsOf(l.ago(minsAgo(Date.parse(lab.asOf))))) : ''}</span>${foot}`, { w2: true });
 }
 
 // ---------- inicio por modos ----------
@@ -1789,7 +1901,7 @@ const CARD_FN = {
   puerta: (lead) => gateCard(lead), plan: (lead) => planCard(lead), ficha: (lead) => fichaCard(lead), tudia: () => dayCard(), guardian: () => guardCard(), noticias: () => newsCard(),
   estado: estadoCard, huella: huellaCard, zonas: zonasCard, sesgo: sesgoCard, escenarios: escenariosCard, rutina: rutinaCard, reglas: reglasCard, movil: movilCard,
   vivo: vivoCard, tamano: tamanoCard, dia: diaCard, cierre: cierreCard, revdia: revdiaCard, racha: rachaCard, setups: setupsCard, pregunta: preguntaCard,
-  dinero: dineroCard, ritual: ritualCard, lab: labCard, contexto: contextoCard
+  dinero: dineroCard, ritual: ritualCard, lab: labCard, contexto: contextoCard, pulso: pulsoCard, salud: saludCard
 };
 function leadOf(mode) {
   if (mode === 'antes') return S.data.day.gate.openAt ? 'plan' : 'puerta';
@@ -2093,6 +2205,7 @@ async function startApp() {
     setInterval(async () => { if (!visible()) return; await loadTrades(); render(); }, 3 * 60e3),
     setInterval(async () => { if (!visible()) return; await Promise.allSettled([loadPlan(), loadNews(), loadMacro()]); render(); }, 10 * 60e3),
     setInterval(() => { if (visible() && S.view === 'inicio') rotateQuote(); }, 30e3),
+    setInterval(async () => { if (!visible() || S.view !== 'inicio') return; await loadPulse(curSym(), true); renderHome(); }, 5 * 60e3),
     // cuentas atras de noticias; al entrar o salir del cierre por noticia se vuelve a pintar el inicio
     setInterval(() => {
       if (!visible()) return;
