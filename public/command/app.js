@@ -26,7 +26,7 @@ const S = {
   view: 'inicio',
   data: null,            // { today, settings, firstRun, day, reviews, accounts }
   trades: null,          // { trades, fichas, at, note }
-  plan: undefined, intraday: undefined, news: undefined,
+  plan: undefined, planCrypto: undefined, intraday: undefined, news: undefined, buyOpen: false, revTab: 'week',
   week: null,            // lunes 'YYYY-MM-DD' de la revision
   month: null,           // 'YYYY-MM' del journal
   selDay: null, selTrade: null,
@@ -148,8 +148,9 @@ async function loadTrades() {
 }
 async function loadPlan() {
   const get = async (u) => { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) throw new Error('http'); return r.json(); };
-  const [p, z] = await Promise.allSettled([get('/api/session-plan'), get('/api/intraday-plan')]);
+  const [p, c, z] = await Promise.allSettled([get('/api/session-plan'), get('/api/session-plan?kind=crypto'), get('/api/intraday-plan')]);
   S.plan = p.status === 'fulfilled' ? p.value : null;
+  S.planCrypto = c.status === 'fulfilled' && c.value && c.value.generatedAt ? c.value : null;
   S.intraday = z.status === 'fulfilled' ? z.value : null;
 }
 
@@ -157,7 +158,14 @@ async function loadNews() {
   try { const r = await fetch('/api/cc-news', { cache: 'no-store' }); S.news = r.ok ? await r.json() : null; } catch { S.news = null; }
 }
 // Noticias fuertes de USD (las mismas que cierran la puerta en el servidor)
-const bigNews = () => ((S.news && S.news.events) || []).filter((e) => e.impact === 'high' && e.currency === 'USD');
+// ForexFactory trae la semana en curso; Nasdaq (eventsAhead) los dias que siguen. Se juntan sin repetir.
+function newsAll() {
+  const a = (S.news && S.news.events) || [], b = (S.news && S.news.eventsAhead) || [];
+  const out = a.slice();
+  for (const e of b) if (!out.some((x) => Math.abs(x.ts - e.ts) < 10 * 60e3 && String(x.title).slice(0, 6).toLowerCase() === String(e.title).slice(0, 6).toLowerCase())) out.push(e);
+  return out.sort((x, y) => x.ts - y.ts);
+}
+const bigNews = () => newsAll().filter((e) => e.impact === 'high' && e.currency === 'USD');
 function newsLock(now = Date.now()) {
   const e = bigNews().filter((x) => Math.abs(x.ts - now) <= 10 * 60e3).sort((a, b) => a.ts - b.ts)[0];
   return e ? { title: e.title, ts: e.ts, until: e.ts + 10 * 60e3 } : null;
@@ -208,6 +216,7 @@ function render() {
   $('#v-revision').hidden = S.view !== 'revision';
   if (S.view === 'inicio') renderHome(); else if (S.view === 'journal') renderJournal(); else renderRevision();
   renderPause();
+  renderBuy();
 }
 function renderNav() {
   const n = $('#views');
@@ -293,17 +302,18 @@ const isPaused = () => { const p = S.data && S.data.day.pause; return !!(p && p.
 function renderHome() {
   const l = t(), d = S.data, s = d.settings;
   const name = s.name || '';
-  const q = l.quotes[(new Date().getDate() + chiHour(Date.now())) % l.quotes.length];
-  const gateOpen = !!d.day.gate.openAt;
-  const lead = gateOpen ? fichaCard(true) : gateCard(true);
+  const q = l.quotes[(quoteIdx + new Date().getDate()) % l.quotes.length];
+  const mode = curMode();
+  const av = s.avatar ? `<div class="avatar" aria-hidden="true" style="background-image:url('${esc(s.avatar)}')"></div>` : `<div class="avatar" aria-hidden="true">${esc((name || 'T').slice(0, 1).toUpperCase())}</div>`;
   $('#v-inicio').innerHTML = `<div class="home">
-    <div class="greet"><div class="avatar" aria-hidden="true">${esc((name || 'T').slice(0, 1).toUpperCase())}</div>
+    <div class="greet">${av}
      <div><h2>${l.hello(chiHour(Date.now()))}${name ? ', ' + esc(name) : ''}</h2>
      <p>${s.why ? `<span class="mute">${l.whyLbl}:</span> ${esc(s.why)}` : `<span class="mute">${l.noWhy}</span>`}</p>
      <p class="quote">${esc(q)}</p></div></div>
+    ${modeBar()}
     ${S.offline ? `<div class="alarm">${ic('wifi-off')}<span>${l.offline}</span></div>` : ''}
     ${newsBanner()}
-    <div class="grid">${lead}${planCard()}${dayCard()}${guardCard()}${newsCard()}${gateOpen ? gateCard(false) : fichaCard(false)}</div></div>`;
+    <div class="grid">${homeCards(mode).map((id, i) => CARD_FN[id](i === 0)).join('')}</div></div>`;
   bindFicha();
 }
 
@@ -315,20 +325,20 @@ function gateCard(isLead) {
       <div class="opened">${ic('circle-check')}<div><b>${l.gateOpened(chiHM(g.openAt))}</b><p class="small" style="margin:2px 0 0">${l.gateOpenedP}</p></div></div>
       <div class="gatefoot"><button class="btn sm ghost" data-act="gateClose">${l.gateClose}</button></div></div>`;
   }
-  const done = g.checks.length;
+  const items = GATE_IDS.map((id) => [id, ...l.gate[id]]).concat(ruleChecks().map(([id, txt]) => [id, txt, '']));
+  const done = items.filter(([id]) => g.checks.includes(id)).length;
   const paused = isPaused();
   const lock = newsLock();
   return `<div class="card ${isLead ? 'lead' : ''}"><div class="ch"><h2>${ic('door-open')}${l.gateT}</h2>${isLead ? `<span class="now">${t().nowTag}</span>` : ''}</div>
     <p class="small" style="margin:0">${l.gateP}</p>
-    <div class="gate">${GATE_IDS.map((id) => {
-      const [h, sub] = l.gate[id];
+    <div class="gate">${items.map(([id, h, sub]) => {
       const subTxt = typeof sub === 'function' ? sub(s) : sub;
       return `<label class="check"><input type="checkbox" data-gate="${id}" ${g.checks.includes(id) ? 'checked' : ''}><span>${h}<small>${esc(subTxt)}</small></span></label>`;
     }).join('')}</div>
-    <div class="prog" aria-hidden="true"><i style="width:${(done / GATE_IDS.length) * 100}%"></i></div>
+    <div class="prog" aria-hidden="true"><i style="width:${(done / items.length) * 100}%"></i></div>
     ${paused ? `<p class="blocked">${l.gatePaused}</p>` : ''}
     ${lock ? `<p class="blocked">${ic('newspaper')} ${esc(l.newsLockP(lock.title, chiHM(lock.until)))}</p>` : ''}
-    <div class="gatefoot"><button class="btn gold" data-act="gateOpen" ${done < GATE_IDS.length || paused || lock ? 'disabled' : ''}>${ic('door-open')}${done < GATE_IDS.length ? l.gateNeed(GATE_IDS.length - done) : l.gateOpen}</button>
+    <div class="gatefoot"><button class="btn gold" data-act="gateOpen" ${done < items.length || paused || lock ? 'disabled' : ''}>${ic('door-open')}${done < items.length ? l.gateNeed(items.length - done) : l.gateOpen}</button>
      <button class="btn ghost" data-act="breathe">${ic('heart-pulse')}${l.breathe}</button></div></div>`;
 }
 
@@ -336,12 +346,13 @@ function verdictOf(sig) {
   const v = String(sig || '').toUpperCase().replace(/[^A-Z]/g, '');
   return ['GO', 'WAIT', 'NOGO', 'STOP', 'NO'].includes(v) ? v : 'WAIT';
 }
-function planCard() {
-  const l = t(), p = S.plan;
+function planCard(isLead) {
+  const l = t(), p = S.plan === undefined ? undefined : curPlan();
   const head = `<div class="ch"><h2>${ic('map')}${l.planT}</h2>${p && p.session ? `<span class="tag">${esc(l.session[p.session] || p.session)}</span>` : ''}</div>`;
-  if (p === undefined) return `<div class="card w2">${head}<div class="lw skel sm"></div></div>`;
-  if (p === null) return `<div class="card w2">${head}<p class="mute">${l.planFail}</p></div>`;
-  if (!p.focus && !p.instruments) return `<div class="card w2">${head}<p class="mute">${l.planNone}</p></div>`;
+  if (p === undefined) return `<div class="card w2 ${isLead ? 'lead' : ''}">${head}<div class="lw skel sm"></div></div>`;
+  if (p === null) return `<div class="card w2 ${isLead ? 'lead' : ''}">${head}<p class="mute">${l.planFail}</p></div>`;
+  if (!p.focus && !p.instruments) return `<div class="card w2 ${isLead ? 'lead' : ''}">${head}<p class="mute">${l.planNone}</p></div>`;
+  const planAge = p.generatedAt ? minsAgo(Date.parse(p.generatedAt)) : null;
   const f = p.focus || {};
   const sym = f.sym || p.cleanest || '';
   const ins = (p.instruments && p.instruments[sym]) || {};
@@ -351,7 +362,9 @@ function planCard() {
   const zSym = sym === 'BTC' ? 'BTCUSDT' : sym === 'ETH' ? 'ETHUSDT' : sym;
   const zi = S.intraday && S.intraday.symbols && S.intraday.symbols[zSym];
   const zones = zi && Array.isArray(zi.zones) ? zi.zones.filter((z) => !z.status || /activ|active/i.test(z.status)).sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 3) : null;
-  return `<div class="card w2">${head}
+  return `<div class="card w2 ${isLead ? 'lead' : ''}">${head}
+    ${p === S.planCrypto ? `<span class="tag">${l.planCrypto}</span>` : ''}
+    ${planAge != null && planAge > 18 * 60 ? `<div class="stalebox">${ic('wifi-off')}<span>${esc(l.planStale(l.ago(planAge)))}</span></div>` : ''}
     ${p.alarm ? `<div class="alarm">${ic('wifi-off')}<span>${esc(L(p.alarm))}</span></div>` : ''}
     <div class="verdictrow"><span class="small">${l.planFocus}</span><b style="font:800 22px var(--display)">${esc(sym)}</b><span class="verdict ${sig}">${sig}</span>${ins.verdict && ins.verdict.reason ? '' : ''}</div>
     <dl class="kv">
@@ -362,7 +375,7 @@ function planCard() {
       ${f.note ? `<dt>${l.planNote}</dt><dd>${esc(L(f.note))}</dd>` : ''}
       ${p.newsRisk && p.newsRisk.note ? `<dt>${l.news}</dt><dd>${esc(L(p.newsRisk.note))}</dd>` : ''}
     </dl>
-    ${zones ? `<div><p class="small" style="margin:0 0 6px">${l.zonesT(esc(sym))}</p>${zones.length ? `<div class="zones">${zones.map((z) => `<div class="zone"><div class="row"><span><span class="tag ${z.side === 'short' ? 'down' : 'up'}">${z.side === 'short' ? l.short : l.long}</span> <b>${px(z.lo)}–${px(z.hi)}</b></span><span class="tag">${l.grade} ${esc(z.grade || '—')}</span></div>
+    ${zones ? `<div><p class="small" style="margin:0 0 6px">${l.zonesT(esc(sym))}</p>${staleBox(intraAge(), l.zonesStale)}${zones.length ? `<div class="zones">${zones.map((z) => `<div class="zone"><div class="row"><span><span class="tag ${z.side === 'short' ? 'down' : 'up'}">${z.side === 'short' ? l.short : l.long}</span> <b>${px(z.lo)}–${px(z.hi)}</b></span><span class="tag">${l.grade} ${esc(z.grade || '—')}</span></div>
       <span class="small">${l.entry} <b class="num">${px(z.entry)}</b> · ${l.stop} <b class="num">${px(z.stop)}</b> · ${l.target} <b class="num">${px(z.tp1)}</b></span>
       ${z.trigger ? `<span class="small">${esc(L(z.trigger))}</span>` : ''}</div>`).join('')}</div>` : `<p class="mute small">${l.zonesNone}</p>`}</div>` : ''}
     ${Array.isArray(summary) && summary.length ? `<details class="more"><summary>${l.planAll}</summary><ul class="sumlist">${summary.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
@@ -385,7 +398,7 @@ function dayCard() {
   return `<div class="card"><div class="ch"><h2>${ic('calendar-clock')}${l.todayT}</h2></div>
     ${S.trades == null ? '<div class="lw skel sm"></div>' : `
     <div class="kpis3"><div><span>${l.trades}</span><b>${tr.length}<span class="mute" style="font-size:14px">/${s.maxTrades}</span></b></div>
-     <div><span>${l.net}</span><b class="${cls(net)}">${money(net)}</b></div>
+     <div><span>${l.net}</span><b class="${cls(net)}">${amt(net)}</b></div>
      <div><span>${l.dayLeft}</span><b>${money(Math.max(0, s.dayLossUsd - lossUsed), false)}</b></div></div>
     <div class="prog" aria-hidden="true"><i style="width:${Math.min(100, (lossUsed / s.dayLossUsd) * 100)}%;background:linear-gradient(90deg,var(--warn),var(--down))"></i></div>
     ${tr.length ? `<p class="small" style="margin:0">${sinFicha ? l.noFicha(sinFicha) + ' · ' : ''}${pauses.length ? l.pausesToday(pauses.length, early) : ''}</p>` : `<p class="small" style="margin:0">${l.noTradesToday}</p>`}
@@ -463,7 +476,7 @@ function onGateCheck(input) {
   const g = S.data.day.gate;
   const set = new Set(g.checks);
   input.checked ? set.add(input.dataset.gate) : set.delete(input.dataset.gate);
-  g.checks = GATE_IDS.filter((x) => set.has(x));
+  g.checks = GATE_IDS.concat(ruleChecks().map((r) => r[0])).filter((x) => set.has(x));
   renderHome();
   const again = $(`[data-gate="${input.dataset.gate}"]`); if (again) again.focus();
   clearTimeout(gateTimer);
@@ -622,10 +635,11 @@ function renderJournal() {
       <div><span>${l.sNet}</span><b class="${cls(net)}">${money(net)}</b></div>
       <div><span>${l.sTrades}</span><b>${inMonth.length}</b></div>
       <div><span>${l.sWin}</span><b>${pct(W.length, inMonth.length)}</b></div>
-      <div><span>${l.sAvg}</span><b><span class="up">${money(avg(W))}</span> / <span class="down">${money(avg(Lo))}</span></b></div>
+      <div><span>${l.sAvg}</span><b style="font-size:15px;white-space:nowrap"><span class="up">${money(avg(W))}</span> / <span class="down">${money(avg(Lo))}</span></b></div>
       <div><span>${l.sFicha}</span><b>${pct(withF, inMonth.length)}</b></div>
       <div><span>${l.sReview}</span><b>${pct(rev, inMonth.length)}</b></div>
     </div>
+    ${journalExtras(inMonth)}
     <div class="jgrid">
       <div class="card"><div class="cal">${l.wd.map((w) => `<span class="hd">${w}</span>`).join('')}<span class="hd hdw">${l.week}</span>${cells.join('')}</div>
         ${!inMonth.length ? `<p class="mute">${l.noData}</p>` : ''}</div>
@@ -710,6 +724,12 @@ function openSettings(first = false) {
       <label>${l.maxTrades}<input type="number" name="maxTrades" min="1" max="50" step="1" inputmode="numeric" value="${s.maxTrades}"></label>
       <label>${l.pauseMinL}<input type="number" name="pauseMin" min="1" max="240" step="1" inputmode="numeric" value="${s.pauseMin}"></label>
       <label class="inline"><input type="checkbox" name="autoPause" ${s.autoPause ? 'checked' : ''}>${l.autoPause}</label>
+      <label class="inline"><input type="checkbox" name="focusR" ${s.focusR ? 'checked' : ''}>${l.setFocus}</label>
+      <label>${l.setSessions}<textarea name="sessions">${esc(spansToText(s.sessions))}</textarea></label>
+      <label>${l.setBlocks}<textarea name="blocks">${esc(spansToText(s.blocks))}</textarea></label>
+      <label>${l.setRitual}<input type="time" name="ritualHour" value="${esc(s.ritualHour || '')}"></label>
+      <label>${l.setPrice}<input type="number" name="accountPrice" min="0" step="any" inputmode="decimal" value="${s.accountPrice || ''}"></label>
+      <div class="field"><span>${l.setAvatar}</span><div class="row" style="justify-content:flex-start;gap:10px">${s.avatar ? `<div class="avatar" style="background-image:url('${esc(s.avatar)}')"></div>` : ''}<input type="file" id="avatarFile" accept="image/*">${s.avatar ? `<button type="button" class="btn sm ghost" data-act="avatarDel">${l.setAvatarDel}</button>` : ''}</div></div>
       <label>${l.lang}<select name="lang"><option value="es" ${S.lang === 'es' ? 'selected' : ''}>Español</option><option value="en" ${S.lang === 'en' ? 'selected' : ''}>English</option></select></label>
       <p class="err" id="serr" hidden></p>
       <button type="submit" class="btn gold">${l.saveSet}</button>
@@ -729,6 +749,10 @@ function openSettings(first = false) {
     const fd = new FormData(e.target);
     const body = Object.fromEntries(fd.entries());
     body.autoPause = fd.get('autoPause') === 'on';
+    body.focusR = fd.get('focusR') === 'on';
+    body.sessions = textToSpans(fd.get('sessions'));
+    body.blocks = textToSpans(fd.get('blocks'));
+    body.accountPrice = +fd.get('accountPrice') || 0;
     try {
       const j = await api('settings', { body });
       S.data.settings = j.settings; S.data.firstRun = false;
@@ -772,7 +796,7 @@ function newsCard() {
   const head = `<div class="ch"><h2>${ic('newspaper')}${l.newsT}</h2></div>`;
   if (S.news === undefined) return `<div class="card">${head}<div class="lw skel sm"></div></div>`;
   if (S.news === null) return `<div class="card">${head}<p class="mute">${l.newsFail}</p></div>`;
-  const list = ((S.news.events || []).filter((e) => e.currency === 'USD' && e.ts > now - 30 * 60e3 && e.ts < now + 24 * 3600e3)).slice(0, 6);
+  const list = ((newsAll()).filter((e) => e.currency === 'USD' && e.ts > now - 30 * 60e3 && e.ts < now + 24 * 3600e3)).slice(0, 6);
   const lock = newsLock();
   return `<div class="card ${lock ? 'hot' : ''}">${head}
     ${list.length ? `<ul class="list">${list.map((e) => `<li><span><b class="num">${chiHM(e.ts)}</b> ${esc(e.title)} <span class="tag ${e.impact === 'high' ? 'warn' : ''}">${e.impact === 'high' ? l.high : l.medium}</span></span><span class="small num" data-cd="${e.ts}">${e.ts > now ? l.newsIn(cdText(e.ts - now)) : l.newsAgo(cdText(now - e.ts))}</span></li>`).join('')}</ul>` : `<p class="mute">${l.newsNone}</p>`}
@@ -838,7 +862,8 @@ function renderRevision() {
   $('#v-revision').innerHTML = `<div class="jhead"><h1>${l.revT}</h1>
     <div class="monthnav"><button class="btn ghost iconbtn" data-week="${addDays(wk, -7)}" ${addDays(wk, -7) < minWk ? 'disabled' : ''} aria-label="‹">${ic('chevron-left')}</button><b>${esc(l.revP(dayLabel(wk), dayLabel(end)))}</b><button class="btn ghost iconbtn" data-week="${addDays(wk, 7)}" ${addDays(wk, 7) > nowWk ? 'disabled' : ''} aria-label="›">${ic('chevron-right')}</button></div></div>
     <p class="small" style="margin:0">${l.rulesNote}</p>
-    ${!r ? '<div class="lw skel" style="margin-top:14px"></div>' : `
+    <div class="subtabs" role="tablist"><a href="#revision" role="tab" data-revtab="week" aria-selected="${S.revTab === 'week'}" ${S.revTab === 'week' ? 'aria-current="page"' : ''}>${l.tabWeek}</a><a href="#revision" role="tab" data-revtab="prog" aria-selected="${S.revTab === 'prog'}" ${S.revTab === 'prog' ? 'aria-current="page"' : ''}>${l.tabProg}</a></div>
+    ${S.revTab === 'prog' ? (S.trades ? progressHTML() : '<div class="lw skel" style="margin-top:14px"></div>') : !r ? '<div class="lw skel" style="margin-top:14px"></div>' : `
     <div class="stats4" style="margin-top:14px">
       <div><span>${l.revReal}</span><b class="${cls(r.real)}">${money(r.real)}</b></div>
       <div><span>${l.revRules}</span><b class="${cls(r.rulesNet)}">${money(r.rulesNet)}</b></div>
@@ -857,15 +882,17 @@ function renderRevision() {
         <div class="bars">${days.map((x) => `<div class="br"><span>${esc(dayLabel(x.d))} <span class="small">${x.n || ''}</span></span><div class="tr"><i style="width:${(Math.abs(x.net) / maxDay) * 100}%;background:var(--${x.net >= 0 ? 'up' : 'down'})"></i></div><span class="v ${cls(x.net)}">${x.n ? money(x.net) : '—'}</span></div>`).join('')}</div></div>
       <div class="card"><div class="ch"><h2>${ic('smile')}${l.revEmo}</h2></div>
         ${Object.keys(emo).length ? `<ul class="list">${Object.entries(emo).map(([k, v]) => `<li><span>${ic(EMO_ICON[k])} ${l.emotions[k]} <span class="tag">${v.n}</span></span><b class="num ${cls(v.net)}">${money(v.net)}</b></li>`).join('')}</ul>` : `<p class="mute">${l.revEmoNone}</p>`}</div>
+      ${estadoResHTML(tr)}
     </div>`}
-    <div class="card" style="margin-top:18px"><div class="ch"><h2>${ic('notebook-pen')}${l.revWrite}</h2></div>
+    <div class="card" style="margin-top:18px" ${S.revTab === 'prog' ? 'hidden' : ''}><div class="ch"><h2>${ic('notebook-pen')}${l.revWrite}</h2></div>
       <form class="fform" id="wform" style="grid-template-columns:minmax(0,1fr)" novalidate>
         <label>${l.revGood}<textarea name="good" maxlength="500">${esc(refl.good || '')}</textarea></label>
         <label>${l.revChange}<textarea name="change" maxlength="500">${esc(refl.change || '')}</textarea></label>
         <label>${l.revRule}<input type="text" name="rule" maxlength="200" value="${esc(refl.rule || '')}"></label>
         <div class="gatefoot"><button type="button" class="btn gold" data-act="weekSave">${ic('circle-check')}${l.revSave}</button></div>
       </form></div>`;
-  if (r && tr.length) mountCurve(r);
+  if (S.revTab === 'prog') { if (S.trades) mountProgress(); }
+  else if (r && tr.length) mountCurve(r);
 }
 async function saveWeek() {
   const fd = new FormData($('#wform'));
@@ -982,20 +1009,18 @@ async function pushSub() {
   return reg ? reg.pushManager.getSubscription() : null;
 }
 async function paintPush(msg) {
-  const st = $('#pushState'), btn = $('#pushBtn');
-  if (!st || !btn) return;
+  const st = [...document.querySelectorAll('#pushState,[data-push-state]')], btns = [...document.querySelectorAll('#pushBtn,[data-push-btn]')];
+  if (!st.length && !btns.length) return;
   const l = t();
-  if (!pushOK()) { st.textContent = l.pushNo; btn.disabled = true; return; }
+  const set = (txt, label, on, dis) => { st.forEach((x) => { x.textContent = txt; }); btns.forEach((b) => { b.disabled = dis; b.dataset.on = on ? '1' : ''; if (label) b.textContent = label; }); };
+  if (!pushOK()) { set(l.pushNo, null, false, true); return; }
   let sub = null;
   try { sub = await pushSub(); } catch { sub = null; }
-  btn.disabled = false;
-  btn.dataset.on = sub ? '1' : '';
-  btn.textContent = sub ? l.pushOff : l.pushOn;
-  st.textContent = msg || (sub ? l.pushIsOnShort : Notification.permission === 'denied' ? l.pushDenied : '');
+  set(msg || (sub ? l.pushIsOnShort : Notification.permission === 'denied' ? l.pushDenied : ''), sub ? l.pushOff : l.pushOn, !!sub, false);
 }
 const b64 = (s) => { const p = '='.repeat((4 - (s.length % 4)) % 4); const r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...r].map((c) => c.charCodeAt(0))); };
 async function togglePush() {
-  const l = t(), btn = $('#pushBtn');
+  const l = t(), btn = document.activeElement && document.activeElement.matches('[data-push-btn],#pushBtn') ? document.activeElement : ($('#pushBtn') || $('[data-push-btn]'));
   if (btn) btn.disabled = true;
   try {
     const tk = await token();
@@ -1017,6 +1042,639 @@ async function togglePush() {
     if (!r.ok) throw new Error('subscribe');
     return paintPush(l.pushIsOn);
   } catch { paintPush(l.pushFail); }
+}
+
+// ================= v3: modos, tarjetas de la demo, progreso =================
+const MODES = ['antes', 'durante', 'despues'];
+const MODE_CARDS = {
+  antes: ['puerta', 'plan', 'estado', 'huella', 'noticias', 'zonas', 'sesgo', 'escenarios', 'rutina', 'reglas', 'movil'],
+  durante: ['ficha', 'huella', 'vivo', 'tudia', 'guardian', 'zonas', 'sesgo', 'noticias', 'tamano', 'dia', 'puerta'],
+  despues: ['cierre', 'tudia', 'revdia', 'racha', 'setups', 'pregunta', 'dinero', 'ritual', 'lab']
+};
+const CARD_ICON = { estado: 'heart-pulse', huella: 'gauge', zonas: 'layers', sesgo: 'compass', escenarios: 'git-branch', rutina: 'calendar-clock', reglas: 'list-checks', movil: 'smartphone', vivo: 'radio', tamano: 'sliders-horizontal', dia: 'sunrise', cierre: 'sunset', revdia: 'search-check', racha: 'flame', setups: 'book-open', pregunta: 'message-circle', dinero: 'piggy-bank', ritual: 'moon-star', lab: 'flask-conical' };
+const today = () => S.data.today;
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* nada */ } };
+
+// ---------- utilidades de datos ----------
+const pctOf = (a, b) => (b ? Math.round((a / b) * 100) + '%' : '—');
+const winOf = (arr) => pctOf(arr.filter((x) => x.net > 0).length, arr.length);
+const netOf = (arr) => arr.reduce((a, x) => a + x.net, 0);
+const hmMin = (hm) => { const [h, m] = String(hm).split(':').map(Number); return h * 60 + m; };
+const chiMin = (ms) => { const p = chiParts(ms); return +p.hour * 60 + +p.minute; };
+// sesion por hora de Chicago: Asia 17:00-02:00, Londres 02:00-08:30, NY 08:30-11:30 y 11:30-17:00
+function sessOf(ms) {
+  const m = chiMin(ms);
+  if (m >= 17 * 60 || m < 2 * 60) return 'asia';
+  if (m < 8 * 60 + 30) return 'london';
+  if (m < 11 * 60 + 30) return 'nyam';
+  return 'nypm';
+}
+const allTrades = () => ((S.trades && S.trades.trades) || []).filter((x) => x.openedAt && x.closedAt);
+const median = (a) => { if (!a.length) return 0; const b = a.slice().sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
+const durMin = (x) => Math.max(0, Math.round((x.closedAt - x.openedAt) / 60000));
+let rulesMemo = { key: '', v: null };
+function allRules() {
+  const key = (S.trades && S.trades.at) + '|' + JSON.stringify(S.data.settings) + '|' + allFichas().length + '|' + (S.data.day.gate.openAt || '');
+  if (rulesMemo.key !== key) rulesMemo = { key, v: rulesOf(allTrades().slice().sort((a, b) => a.openedAt - b.openedAt)) };
+  return rulesMemo.v;
+}
+// dias: { fecha: { n, broken, net } } por dia de cierre en Chicago
+function daysOf() {
+  const out = {};
+  for (const o of allRules().items) {
+    const d = chiDate(o.tr.closedAt);
+    const x = (out[d] ||= { n: 0, broken: 0, net: 0 });
+    x.n++; x.net += o.tr.net; if (o.breaks.length) x.broken++;
+  }
+  return out;
+}
+
+// ---------- reglas propuestas (salen de sus trades) ----------
+function proposals() {
+  const T = allTrades().slice().sort((a, b) => a.openedAt - b.openedAt);
+  const sameDay = (a, b) => chiDate(a.openedAt) === chiDate(b.openedAt);
+  const tests = {
+    r15: (x) => T.some((y) => y !== x && sameDay(x, y) && y.net < 0 && y.closedAt <= x.openedAt && x.openedAt - y.closedAt < 15 * 60e3),
+    rasia: (x) => sessOf(x.openedAt) === 'asia',
+    r2l: (x) => { const prev = T.filter((y) => sameDay(x, y) && y.closedAt <= x.openedAt).sort((a, b) => a.closedAt - b.closedAt); return prev.length >= 2 && prev.at(-1).net < 0 && prev.at(-2).net < 0; },
+    rfast: (x) => T.some((y) => y !== x && sameDay(x, y) && y.openedAt < x.openedAt && x.openedAt - y.openedAt < 10 * 60e3)
+  };
+  const out = [];
+  for (const [id, fn] of Object.entries(tests)) {
+    const A = T.filter(fn), B = T.filter((x) => !fn(x));
+    const on = (S.data.settings.rulesOn || []).includes(id);
+    const bad = A.length >= 5 && netOf(A) < 0 && A.filter((x) => x.net > 0).length / A.length <= (B.length ? B.filter((x) => x.net > 0).length / B.length : 1);
+    if (bad || on) out.push({ id, on, n: A.length, w: winOf(A), net: netOf(A), w2: winOf(B) });
+  }
+  return out;
+}
+const ruleChecks = () => (S.data.settings.rulesOn || []).filter((id) => t().rules[id]).map((id) => ['r:' + id, t().rules[id][2]]);
+
+// ---------- modo del dia ----------
+function autoMode() {
+  const d = S.data.day, s = S.data.settings;
+  const tr = todayTrades();
+  if (d.ritualAt || lsGet('tdlc.dayEnd.' + today())) return 'despues';
+  if (netOf(tr) <= -s.dayLossUsd || tr.length >= s.maxTrades) return 'despues';
+  if (d.gate.openAt) return 'durante';
+  const ses = s.sessions || [];
+  if (ses.length) {
+    const m = chiMin(Date.now()), last = Math.max(...ses.map((x) => hmMin(x.to)));
+    if (tr.length && m > last) return 'despues';
+  }
+  return 'antes';
+}
+function curMode() { const m = lsGet('tdlc.mode.' + today()); return MODES.includes(m) ? m : autoMode(); }
+const isManual = () => MODES.includes(lsGet('tdlc.mode.' + today()));
+// en Durante con el modo enfoque, el dinero se ve en R
+const amt = (n, sign = true) => (S.data.settings.focusR && curMode() === 'durante' ? `${(+n || 0) >= 0 && sign ? '+' : ''}${((+n || 0) / S.data.settings.riskUsd).toFixed(1)}R` : money(n, sign));
+
+// ---------- simbolo de las tarjetas de mercado ----------
+const ZKEY = (f) => (f === 'BTC' ? 'BTCUSDT' : f === 'ETH' ? 'ETHUSDT' : f);
+const FAM_OF = (k) => (k === 'BTCUSDT' ? 'BTC' : k === 'ETHUSDT' ? 'ETH' : k);
+function curPlan() {
+  // fin de semana o plan de futuros mas viejo: se usa el plan cripto si es mas nuevo
+  const a = S.plan, b = S.planCrypto;
+  if (a && b && b.generatedAt && (!a.generatedAt || Date.parse(b.generatedAt) > Date.parse(a.generatedAt))) return b;
+  return a || b || null;
+}
+function curSym() {
+  const keys = Object.keys((S.intraday && S.intraday.symbols) || {}).map(FAM_OF);
+  const saved = lsGet('tdlc.sym');
+  if (saved && keys.includes(saved)) return saved;
+  const p = curPlan(), f = p && ((p.focus && p.focus.sym) || p.cleanest);
+  const ff = f ? FAM_OF(String(f).toUpperCase()) : null;
+  return ff && keys.includes(ff) ? ff : keys[0] || 'NQ';
+}
+const zInfo = () => (S.intraday && S.intraday.symbols && S.intraday.symbols[ZKEY(curSym())]) || null;
+const intraAge = () => (S.intraday && S.intraday.builtAt ? minsAgo(Date.parse(S.intraday.builtAt)) : null);
+function symSelect() {
+  const keys = Object.keys((S.intraday && S.intraday.symbols) || {}).map(FAM_OF);
+  if (keys.length < 2) return '';
+  return `<select data-sym aria-label="${t().sym}">${keys.map((k) => `<option ${k === curSym() ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>`;
+}
+function staleBox(min, fn) { return min != null && min > 45 ? `<div class="stalebox">${ic('wifi-off')}<span>${esc(fn(t().ago(min)))}</span></div>` : ''; }
+
+// ---------- tarjeta generica ----------
+function card(id, body, { lead = false, w2 = false, cls = '', tools = '' } = {}) {
+  return `<div class="card ${lead ? 'lead' : ''} ${w2 ? 'w2' : ''} ${cls}" data-card="${id}"><div class="ch"><h2>${ic(CARD_ICON[id] || 'sparkles')}${t().cards[id]}</h2>${tools}${lead ? `<span class="now">${t().nowTag}</span>` : ''}</div>${body}</div>`;
+}
+
+// ---------- estado (check-in) ----------
+const estLow = (e) => !!e && (e.sleep <= 2 || e.mood <= 2 || e.stake >= 4);
+let estDraft = null;
+function estadoCard(lead) {
+  const l = t(), e = S.data.day.estado;
+  const v = estDraft || e || { sleep: 3, mood: 3, stake: 3 };
+  const row = (k, label) => `<div class="field"><span>${label}</span><div class="tier" role="group" aria-label="${label}">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="${v[k] === n ? 'on' : ''}" data-est="${k}:${n}" aria-pressed="${v[k] === n}" style="flex:1;border:0;padding:8px 0;border-radius:9px;background:${v[k] === n ? 'var(--goldbg)' : 'var(--panel2)'};color:${v[k] === n ? 'var(--gold2)' : 'var(--mute)'};font:600 14px var(--mono)">${n}</button>`).join('')}</div></div>`;
+  return card('estado', `<p class="small" style="margin:0">${l.estP}</p>${row('sleep', l.estSleep)}${row('mood', l.estMood)}${row('stake', l.estStake)}
+    ${e ? `<p class="${estLow(e) ? 'blocked' : 'small'}" style="margin:0">${estLow(e) ? l.estLow : l.estOk}</p>` : ''}
+    <div class="gatefoot"><button class="btn sm gold" data-act="estSave">${l.estSave}</button></div>`, { lead });
+}
+
+// ---------- huella de riesgo ----------
+function huella() {
+  const now = Date.now(), tr = todayTrades();
+  const f = [];
+  if (S.data.lostAt && chiDate(S.data.lostAt) === today()) f.push(['lost', 30]);
+  if (estLow(S.data.day.estado)) f.push(['estado', 20]);
+  if (sessOf(now) === 'asia') f.push(['asia', 15]);
+  const lastLoss = Math.max(0, ...tr.filter((x) => x.net < 0).map((x) => x.closedAt));
+  if (lastLoss && now - lastLoss < 30 * 60e3) f.push(['loss', 20]);
+  const lastOpen = Math.max(0, ...allTrades().map((x) => x.openedAt));
+  if (lastOpen && now - lastOpen < 10 * 60e3) f.push(['fast', 10]);
+  const p = curPlan(), ins = p && p.instruments && p.instruments[ZKEY(curSym())];
+  const sig = ins && ins.verdict && ins.verdict.signal;
+  if (!p || !p.generatedAt || now - Date.parse(p.generatedAt) > 18 * 3600e3 || (sig && verdictOf(sig) !== 'GO')) f.push(['noplan', 10]);
+  const zi = zInfo();
+  if (zi && zi.price && Array.isArray(zi.zones) && zi.zones.length) {
+    const atr = +zi.atr5 || 0;
+    const near = zi.zones.some((z) => zi.price >= z.lo - 1.5 * atr && zi.price <= z.hi + 1.5 * atr);
+    if (!near) f.push(['nml', 10]);
+  }
+  return { score: Math.min(100, f.reduce((a, x) => a + x[1], 0)), f };
+}
+function gaugeSVG(v) {
+  const a = Math.PI * (1 - v / 100), r = 80, cx = 100, cy = 100;
+  const x = cx + r * Math.cos(a), y = cy - r * Math.sin(a);
+  const col = v >= 50 ? 'var(--down)' : v >= 25 ? 'var(--warn)' : 'var(--up)';
+  return `<svg viewBox="0 0 200 115" class="gauge" role="img" aria-label="${v}/100" style="width:100%;max-width:240px;display:block;margin:0 auto">
+    <path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="var(--panel2)" stroke-width="14" stroke-linecap="round"/>
+    <path d="M20 100 A80 80 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)}" fill="none" stroke="${col}" stroke-width="14" stroke-linecap="round"/>
+    <text x="100" y="96" text-anchor="middle" style="font:700 30px var(--mono);fill:var(--ink)">${v}</text></svg>`;
+}
+function huellaCard(lead) {
+  const l = t(), h = huella();
+  const T = allTrades();
+  const asia = T.filter((x) => sessOf(x.openedAt) === 'asia');
+  const ev = asia.length >= 5 ? `<p class="small" style="margin:0">${esc(l.hEv(l.cutSess.asia, winOf(asia), asia.length))} ${esc(l.hEv(l.hEvRest, winOf(T.filter((x) => sessOf(x.openedAt) !== 'asia')), T.length - asia.length))}</p>` : '';
+  const word = h.score >= 50 ? l.hHigh : h.score >= 25 ? l.hMid : l.hLow;
+  return card('huella', `<p class="small" style="margin:0">${l.hP}</p>${gaugeSVG(h.score)}<p style="margin:0;text-align:center;font-weight:700" class="${h.score >= 50 ? 'down' : h.score >= 25 ? 'warn' : 'up'}">${word}</p>
+    ${h.f.length ? `<ul class="list">${h.f.map(([k, w]) => `<li><span>${esc(l.hF[k])}</span><b class="num">+${w}</b></li>`).join('')}</ul>` : `<p class="mute small" style="margin:0">${l.hNone}</p>`}${ev}`, { lead });
+}
+
+// ---------- mapa de zonas y alerta ----------
+function zonasCard() {
+  const l = t(), zi = zInfo();
+  const tools = symSelect();
+  if (!zi) return card('zonas', `<p class="mute">${l.zonesNone}</p>`, { tools });
+  const atr = +zi.atr5 || 0, price = +zi.price || null;
+  const zones = (zi.zones || []).filter((z) => z.status !== 'invalidada' && z.status !== 'funciono').slice().sort((a, b) => b.hi - a.hi);
+  const rows = zones.map((z) => ({ px: (z.lo + z.hi) / 2, html: `<div class="lv zone"><span class="px">${px(z.hi)}<br>${px(z.lo)}</span><span class="b">${z.side === 'short' ? l.short : l.long} · ${l.grade} ${esc(z.grade || '—')} · ${l.stop} ${px(z.stop)} · ${l.target} ${px(z.tp1)}</span></div>` }));
+  let inside = null;
+  if (price != null) {
+    inside = zones.find((z) => price >= z.lo - atr * 0.15 && price <= z.hi + atr * 0.15) || null;
+    rows.push({ px: price, html: `<div class="lv now"><span class="px">${px(price)}</span><span class="b">${l.zNow}${inside ? '' : ` · ${l.zNml}`}</span></div>` });
+  }
+  rows.sort((a, b) => b.px - a.px);
+  let msg = '';
+  if (price == null) msg = `<p class="mute small" style="margin:0">${l.zNoPrice}</p>`;
+  else if (inside) {
+    msg = `<p class="blocked" style="margin:0">${esc(l.zIn(inside.grade || '', inside.side === 'short' ? l.short : l.long))}</p>`;
+    const key = 'tdlc.zalert.' + today() + '.' + curSym() + '.' + inside.id;
+    if (!lsGet(key)) { lsSet(key, '1'); setTimeout(() => toast(`${curSym()}: ${l.zIn(inside.grade || '', inside.side === 'short' ? l.short : l.long)}`), 50); }
+  } else if (zones.length) {
+    const d = Math.min(...zones.map((z) => Math.min(Math.abs(price - z.lo), Math.abs(price - z.hi))));
+    const g = zones.find((z) => Math.min(Math.abs(price - z.lo), Math.abs(price - z.hi)) === d);
+    msg = `<p class="small" style="margin:0">${esc(l.zNear(px(d), g.grade || ''))}</p>`;
+  }
+  return card('zonas', `${staleBox(intraAge(), l.zonesStale)}${zones.length ? `<div class="ladder">${rows.map((r) => r.html).join('')}</div>` : `<p class="mute">${l.zonesNone}</p>`}${msg}`, { tools });
+}
+
+// ---------- sesgo ----------
+function sesgoCard() {
+  const l = t(), zi = zInfo(), tools = symSelect();
+  if (!zi || !zi.bias) return card('sesgo', `<p class="mute">${l.zonesNone}</p>`, { tools });
+  const b = zi.bias, dir = String(b.dir || 'NEUTRAL').toUpperCase();
+  const pos = Math.max(0, Math.min(100, (+b.score || 0.5) * 100));
+  return card('sesgo', `${staleBox(intraAge(), l.zonesStale)}
+    <div class="row"><b style="font:800 22px var(--display)" class="${dir === 'LONG' ? 'up' : dir === 'SHORT' ? 'down' : ''}">${l.bDir[dir] || dir}</b><span class="tag">${esc(zi.verdict || '')}</span></div>
+    <div class="meter" aria-hidden="true"><i style="left:${pos}%"></i></div>
+    ${Array.isArray(b.parts) && b.parts.length ? `<div class="votes">${b.parts.map((x) => `<span>${esc(L(x))}</span>`).join('')}</div>` : ''}
+    <dl class="kv">${zi.regime ? `<dt>${l.bRegime}</dt><dd>${esc(zi.regime)}</dd>` : ''}${zi.chop != null ? `<dt>${l.bChop}</dt><dd class="num">${px(zi.chop)}</dd>` : ''}${zi.stretch != null ? `<dt>${l.bStretch}</dt><dd class="num">${px(zi.stretch)}</dd>` : ''}</dl>
+    <span class="small">${l.bEvery}</span>`, { tools });
+}
+
+// ---------- escenarios ----------
+function escenariosCard() {
+  const l = t(), p = curPlan(), sym = ZKEY(curSym());
+  const ins = p && p.instruments && (p.instruments[sym] || p.instruments[curSym()]);
+  const tools = symSelect();
+  if (!ins || (!ins.scenarioA && !ins.scenarioB)) return card('escenarios', `<p class="mute">${l.scNone}</p>`, { tools, w2: true });
+  const sc = (x, label) => x ? `<div class="scen"><b>${label}</b><p style="margin:6px 0 0">${esc(L(x.text))}</p>${x.trigger ? `<p class="small" style="margin:4px 0 0">${l.planTrigger}: ${esc(L(x.trigger))}</p>` : ''}${x.target != null ? `<p class="small num" style="margin:4px 0 0">${l.scTarget} ${px(x.target)}${x.target2 != null ? ' · ' + px(x.target2) : ''}</p>` : ''}</div>` : '';
+  return card('escenarios', `<div class="two">${sc(ins.scenarioA, l.scA)}${sc(ins.scenarioB, l.scB)}</div>${ins.invalidation ? `<p class="small" style="margin:0">${l.scInv}: ${esc(L(ins.invalidation.text))}</p>` : ''}`, { tools, w2: true });
+}
+
+// ---------- rutina ----------
+function rutinaCard() {
+  const l = t(), bl = (S.data.settings.blocks || []).slice().sort((a, b) => hmMin(a.from) - hmMin(b.from));
+  if (!bl.length) return card('rutina', `<p class="mute">${l.rNone}</p>`);
+  const m = chiMin(Date.now());
+  return card('rutina', `<ul class="blocks">${bl.map((b) => { const now = m >= hmMin(b.from) && m < hmMin(b.to); return `<li class="${now ? 'now' : ''}"><b>${esc(b.from)}</b><span>${esc(b.name)}</span><span class="small">${now ? l.rNow : esc(b.to)}</span></li>`; }).join('')}</ul>`);
+}
+
+// ---------- reglas ----------
+function reglasCard() {
+  const l = t(), s = S.data.settings, pr = proposals();
+  return card('reglas', `<p style="margin:0"><b>${l.rlBase}</b><br><span class="small">${esc(l.rlRisk(s))}</span></p>
+    <p class="small" style="margin:0">${l.rlProp}</p>
+    ${pr.length ? pr.map((r) => { const R = l.rules[r.id]; return `<div class="rule ${r.on ? 'on' : ''}"><b>${esc(R[0])}</b><span class="small">${esc(R[1](r.n, r.w, money(r.net), r.w2))}</span>
+      <div class="gatefoot">${r.on ? `<span class="small ok">${l.rlOn}</span><button class="btn sm ghost" data-rule="${r.id}" data-on="0">${l.rlRemove}</button>` : `<button class="btn sm gold" data-rule="${r.id}" data-on="1">${l.rlAccept}</button>`}</div></div>`; }).join('') : `<p class="mute small" style="margin:0">${l.rlNone}</p>`}`, { w2: true });
+}
+async function setRule(id, on) {
+  const cur = new Set(S.data.settings.rulesOn || []);
+  on ? cur.add(id) : cur.delete(id);
+  try { const j = await api('settings', { body: { rulesOn: [...cur] } }); S.data.settings = j.settings; render(); } catch { toast(t().saveFail); }
+}
+
+// ---------- en tu telefono ----------
+function movilCard() {
+  const l = t();
+  setTimeout(paintPush, 0);
+  return card('movil', `<p class="small" style="margin:0">${l.mvP}</p><p class="small" data-push-state style="margin:0"></p>
+    <div class="gatefoot"><button class="btn sm" data-act="pushToggle" data-push-btn disabled>${l.pushOn}</button></div><p class="note" style="margin:0">${l.pushIos}</p>`);
+}
+
+// ---------- en vivo ----------
+function vivoCard() {
+  const l = t(), acc = (S.data.accounts || []).filter((a) => a.status === 'active');
+  const open = acc.flatMap((a) => (a.open || []).map((p) => ({ ...p, acct: String(a.name || '').replace(/ Challenge$/, '') + ' · ' + (a.number || '') })));
+  const read = S.data.accountsAt ? l.guardRead(l.ago(minsAgo(S.data.accountsAt))) : '';
+  return card('vivo', `${open.length ? `<ul class="list">${open.map((p) => `<li><span><b>${esc(p.fam)}</b> <span class="tag ${p.side === 'short' ? 'down' : 'up'}">${p.side === 'short' ? l.short : l.long}</span> <span class="small">${esc(p.acct)}</span><br><span class="small num">${l.vSize} ${px(p.size)} · ${l.vEntry} ${px(p.entry)}</span></span>${p.stop ? `<span class="tag up">${l.vStop}</span>` : `<span class="tag down">${l.vNoStop}</span>`}</li>`).join('')}</ul>` : `<div class="empty">${ic('circle-check')}<span>${l.vNone}</span></div>`}<span class="small">${read}</span>`, { cls: open.some((p) => !p.stop) ? 'hot' : '' });
+}
+
+// ---------- tamaño que se gana ----------
+function tamanoCard() {
+  const l = t(), s = S.data.settings, days = daysOf();
+  const past = Object.keys(days).filter((d) => d < today()).sort().slice(-3);
+  const clean = past.filter((d) => !days[d].broken).length;
+  let k = past.length === 0 || clean === 3 ? 1 : clean >= 1 ? 0.5 : 0.25;
+  let why = clean === 3 || !past.length ? l.tzWhy.full : clean >= 1 ? l.tzWhy.half : l.tzWhy.quarter;
+  if (estLow(S.data.day.estado) && k > 0.5) { k = 0.5; why = l.tzWhy.estado; }
+  const tiers = [0.25, 0.5, 1];
+  return card('tamano', `<p class="small" style="margin:0">${l.tzP}</p><div class="tier">${tiers.map((x) => `<span class="${x === k ? 'on' : ''}">$${Math.round(s.riskUsd * x)}</span>`).join('')}</div>
+    <p style="margin:0"><b>${esc(l.tzToday(Math.round(s.riskUsd * k)))}</b></p><p class="small" style="margin:0">${esc(why)}</p>`);
+}
+
+// ---------- como va el dia ----------
+function diaCard() {
+  const l = t(), zi = zInfo(), tools = symSelect();
+  setTimeout(mountDia, 0);
+  return card('dia', `${zi && zi.rangePct != null ? `<p style="margin:0">${esc(l.dP(Math.round(zi.rangePct), zi.regime || ''))}</p>` : ''}<div class="lw sm" id="diaChart"><span class="lg">${l.replayLoading}</span></div><span class="small">${l.dLag}</span>`, { tools, w2: true });
+}
+async function mountDia() {
+  const el = $('#diaChart');
+  if (!el || el.dataset.done) return;
+  el.dataset.done = '1';
+  const fam = curSym(), to = Date.now(), from = to - 10 * 3600e3;
+  let data, LW;
+  try { [data, LW] = await Promise.all([api('bars', { query: `&fam=${encodeURIComponent(fam)}&from=${from}&to=${to}` }), loadLWC()]); } catch { el.innerHTML = `<span class="lg">${t().replayNone}</span>`; return; }
+  if (!el.isConnected) return;
+  const rows = data.bars || [];
+  if (!rows.length) { el.innerHTML = `<span class="lg">${t().replayNone}</span>`; return; }
+  el.innerHTML = '';
+  const chart = LW.createChart(el, chartOpts(el));
+  autoWidth(chart, el);
+  const sr = chart.addCandlestickSeries({ upColor: '#5fb88a', downColor: '#d97a70', borderVisible: false, wickUpColor: '#5fb88a', wickDownColor: '#d97a70', priceLineVisible: false });
+  sr.setData(rows.map((x) => ({ time: x[0], open: x[1], high: x[2], low: x[3], close: x[4] })));
+  chart.timeScale().fitContent();
+}
+
+// ---------- resumen al cierre ----------
+function cierreCard(lead) {
+  const l = t(), tr = todayTrades(), zi = zInfo();
+  const r = tr.length ? rulesOf(tr) : null;
+  const broken = r ? r.items.filter((o) => o.breaks.length) : [];
+  const pauses = S.data.day.pauses || [];
+  return card('cierre', `<div class="two">
+     <div><p class="small" style="margin:0">${l.ciPrice} · ${esc(curSym())}</p><p style="margin:4px 0 0">${zi && zi.rangePct != null ? esc(l.dP(Math.round(zi.rangePct), zi.regime || '')) : '—'}</p></div>
+     <div><p class="small" style="margin:0">${l.ciYou}</p><p style="margin:4px 0 0">${tr.length ? esc(l.ciYouTxt(tr.length, money(netOf(tr)), winOf(tr))) : l.ciNone}</p></div></div>
+    ${r ? `<p class="${broken.length ? 'blocked' : 'small ok'}" style="margin:0">${broken.length ? esc(l.ciBroke(broken.length, money(r.cost, false))) : l.ciClean}</p>` : ''}
+    ${pauses.length ? `<p class="small" style="margin:0">${l.pausesToday(pauses.length, pauses.filter((p) => p.end === 'early').length)}</p>` : ''}
+    <div class="gatefoot"><button class="btn sm gold" data-act="ritualOpen">${ic('moon-star')}${l.ciEnd}</button></div>`, { lead, w2: true });
+}
+
+// ---------- revision del dia ----------
+function revdiaCard() {
+  const l = t(), tr = todayTrades();
+  const items = tr.length ? rulesOf(tr).items.filter((o) => o.breaks.length) : [];
+  return card('revdia', items.length ? `<ul class="list">${items.map((o) => `<li><span><b class="num">${chiHM(o.tr.openedAt)}</b> ${esc(o.tr.fam)} <span class="num ${cls(o.tr.net)}">${money(o.tr.net)}</span><br><span class="small">${o.breaks.map((b) => esc(l.leaks[b])).join(' · ')}</span></span><button class="btn sm ghost" data-goto="${esc(o.tr.id)}">${l.rdOpen}</button></li>`).join('')}</ul>` : `<div class="empty">${ic('circle-check')}<span>${l.rdNone}</span></div>`);
+}
+
+// ---------- racha ----------
+function rachaCard() {
+  const l = t(), days = daysOf();
+  const ds = Object.keys(days).sort().reverse();
+  let n = 0;
+  for (const d of ds) { if (days[d].broken) break; n++; }
+  const dots = [...Array(30)].map((_, i) => addDays(today(), i - 29)).map((d) => `<i class="${days[d] ? (days[d].broken ? 'b' : 'c') : ''}" title="${d}"></i>`).join('');
+  return card('racha', `<p style="margin:0"><b class="big ${n ? 'up' : ''}">${n}</b></p><p style="margin:0">${n ? esc(l.rcDays(n)) : l.rcZero}</p><div class="dots">${dots}</div><span class="small">${l.rcLegend}</span>`);
+}
+
+// ---------- setups ----------
+function setupStats() {
+  const rv = S.data.reviews || {}, fichas = allFichas();
+  const by = {};
+  for (const x of allTrades().slice().sort((a, b) => a.closedAt - b.closedAt)) {
+    const f = matchFicha(x, fichas);
+    const name = String((rv[x.id] && rv[x.id].setup) || (f && f.setup) || '').trim();
+    if (!name) continue;
+    const k = name.toLowerCase();
+    (by[k] ||= { name, T: [] }).T.push(x);
+  }
+  return Object.values(by).map((s) => ({ ...s, n: s.T.length, w: winOf(s.T), net: netOf(s.T), spent: s.T.length >= 5 && netOf(s.T.slice(-5)) < 0 && s.T.slice(-5).filter((x) => x.net > 0).length <= 1 })).sort((a, b) => b.net - a.net);
+}
+function setupsCard() {
+  const l = t(), st = setupStats();
+  return card('setups', st.length ? `<ul class="list">${st.slice(0, 6).map((s) => `<li><span><b>${esc(s.name)}</b><br><span class="small">${esc(l.stN(s.n, s.w))}${s.spent ? ` · <span class="down">${l.stSpent}</span>` : ''}</span></span><b class="num ${cls(s.net)}">${money(s.net)}</b></li>`).join('')}</ul>` : `<p class="mute">${l.stNone}</p>`);
+}
+
+// ---------- preguntale a tu journal (respuestas calculadas, sin IA) ----------
+let qAnswer = '';
+function answer(i) {
+  const l = t(), T = allTrades();
+  if (T.length < 5) return l.qNoData;
+  const grp = (fn) => { const g = {}; for (const x of T) (g[fn(x)] ||= []).push(x); return Object.entries(g).map(([k, a]) => ({ k, a, net: netOf(a) })).sort((a, b) => a.net - b.net); };
+  if (i === 0) { const g = grp((x) => sessOf(x.openedAt)); const w = g[0], b = g.at(-1); return l.qAns.hour(l.cutSess[w.k], money(w.net), w.a.length, l.cutSess[b.k], money(b.net)); }
+  if (i === 1) { const p = proposals(); const ids = new Set(T.filter((x) => T.some((y) => y !== x && chiDate(y.closedAt) === chiDate(x.openedAt) && y.net < 0 && y.closedAt <= x.openedAt && x.openedAt - y.closedAt < 30 * 60e3)).map((x) => x.id)); const A = T.filter((x) => ids.has(x.id)), B = T.filter((x) => !ids.has(x.id)); void p; return l.qAns.loss(winOf(A), A.length, winOf(B)); }
+  if (i === 2) { const g = grp((x) => (new Date(chiDate(x.openedAt) + 'T12:00:00Z').getUTCDay() + 6) % 7); return l.qAns.dow(l.wd[g[0].k], money(g[0].net), l.wd[g.at(-1).k], money(g.at(-1).net)); }
+  if (i === 3) { const f = T.reduce((a, x) => a + (x.fees || 0), 0); const lost = -netOf(T.filter((x) => x.net < 0)); return l.qAns.fees(money(f, false), T.length, pctOf(f, lost)); }
+  if (i === 4) { const st = setupStats(); return st.length ? l.qAns.setup(st[0].name, st[0].w, money(st[0].net)) : l.qAns.setupNone; }
+  if (i === 5) { return l.qAns.dur(l.dur(median(T.filter((x) => x.net > 0).map(durMin))), l.dur(median(T.filter((x) => x.net < 0).map(durMin)))); }
+  return l.qUnknown;
+}
+function askText(q) {
+  const s = q.toLowerCase();
+  const map = [[/hora|hour|sesi|session|time/, 0], [/p[eé]rdida|loss|perder|lose/, 1], [/d[ií]a|day|semana|week/, 2], [/comisi|fee/, 3], [/setup/, 4], [/dura|last|long|tiempo/, 5]];
+  const m = map.find(([rx]) => rx.test(s));
+  return m ? answer(m[1]) : t().qUnknown;
+}
+function preguntaCard() {
+  const l = t();
+  return card('pregunta', `<p class="small" style="margin:0">${l.qP}</p><div class="seg">${l.qList.map((q, i) => `<button type="button" data-q="${i}">${esc(q)}</button>`).join('')}</div>
+    <form class="chatform" id="qform"><input type="text" name="q" placeholder="${esc(l.qType)}" aria-label="${esc(l.qType)}"><button class="btn" type="submit">${l.qAsk}</button></form>
+    ${qAnswer ? `<div class="msg ai" style="max-width:100%">${esc(qAnswer)}</div>` : ''}`, { w2: true });
+}
+
+// ---------- dinero y cuentas ----------
+function dineroCard() {
+  const l = t(), s = S.data.settings, acc = S.data.accounts || [];
+  const lost = acc.filter((a) => a.status === 'failed').length;
+  const spent = s.accountPrice ? acc.length * s.accountPrice : null;
+  const paid = (S.data.payouts || []).reduce((a, p) => a + (+p.amount || 0), 0);
+  return card('dinero', `<div class="kpis3"><div><span>${l.mnSpent}</span><b>${spent != null ? money(spent, false) : '—'}</b></div><div><span>${l.mnPaid}</span><b class="up">${money(paid, false)}</b></div><div><span>${l.mnNet}</span><b class="${spent != null ? cls(paid - spent) : ''}">${spent != null ? money(paid - spent) : '—'}</b></div></div>
+    <p class="small" style="margin:0">${esc(l.mnBought(acc.length))} · ${esc(l.mnLost(lost))}</p>${spent == null ? `<p class="note" style="margin:0">${l.mnPrice}</p>` : ''}
+    <div class="gatefoot"><button class="btn sm" data-act="buyOpen">${ic('wallet')}${l.mnBuy}</button></div>`);
+}
+let buyTick = null;
+function renderBuy() {
+  const box = $('#buy'), b = S.data && S.data.day.buy, l = t();
+  if (!box) return;
+  const open = S.buyOpen || (b && !b.end);
+  if (!open) { box.hidden = true; clearInterval(buyTick); return; }
+  box.hidden = false;
+  const acc = S.data.accounts || [], s = S.data.settings;
+  const lostM = acc.filter((a) => a.status === 'failed' && a.createdAt && chiDate(a.createdAt).slice(0, 7) === today().slice(0, 7)).length;
+  const stats = esc(l.buyStats(lostM, s.accountPrice ? money(lostM * s.accountPrice, false) : ''));
+  const inner = box.querySelector('.in');
+  if (!b || b.end) {
+    inner.innerHTML = `<h3 id="buyT">${l.buyT}</h3><p>${l.buyP}</p><p class="small">${stats}</p><label class="field" style="width:100%"><span>${l.buyQ}</span><textarea id="buyWhy" maxlength="300"></textarea></label>
+      <div class="row" style="gap:10px;flex-wrap:wrap;justify-content:center"><button class="btn gold" data-act="buyStart">${ic('pause')}${l.pauseMin(10)}</button><button class="btn" data-act="buyCancel">${l.buyCancel}</button></div>`;
+    $('#buyWhy').focus();
+    return;
+  }
+  const draw = () => {
+    const left = Math.max(0, Math.round((b.until - Date.now()) / 1000));
+    inner.innerHTML = `<div class="orb" aria-hidden="true"></div><h3 id="buyT">${l.buyT}</h3>${b.why ? `<p>“${esc(b.why)}”</p>` : ''}<p class="small">${stats}</p>
+      <div class="cd">${left ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : l.buyDone}</div>
+      <div class="row" style="gap:10px;flex-wrap:wrap;justify-content:center"><button class="btn gold" data-act="buyCancel">${l.buyCancel}</button><button class="btn" data-act="buyGo" ${left ? 'disabled' : ''}>${l.buyGo}</button></div>`;
+    if (!left) clearInterval(buyTick);
+  };
+  draw();
+  clearInterval(buyTick);
+  buyTick = setInterval(draw, 1000);
+}
+async function buyAction(kind) {
+  try {
+    if (kind === 'start') { const j = await api('buy', { body: { start: true, why: ($('#buyWhy') || {}).value || '' } }); S.data.day = j.day; }
+    else if (S.data.day.buy && !S.data.day.buy.end) { const j = await api('buy', { body: { end: kind } }); S.data.day = j.day; }
+  } catch { toast(t().saveFail); }
+  S.buyOpen = false;
+  renderBuy(); render();
+}
+
+// ---------- ritual de noche ----------
+function ritualCard() {
+  const l = t(), s = S.data.settings, done = S.data.day.ritualAt;
+  const due = s.ritualHour && chiMin(Date.now()) >= hmMin(s.ritualHour);
+  return card('ritual', `<p style="margin:0">${done ? l.riDone : esc(l.riP(s.ritualHour))}</p>${done ? '' : `<div class="gatefoot"><button class="btn sm ${due ? 'gold' : ''}" data-act="ritualOpen">${ic('moon-star')}${l.riGo}</button></div>`}`, { cls: due && !done ? 'hot' : '' });
+}
+function openRitual() {
+  const l = t(), box = $('#night');
+  box.querySelector('.in').innerHTML = `<div class="moon" aria-hidden="true"></div><h3 id="niT">${l.riT}</h3>
+    <div style="width:100%;text-align:left">${l.riSteps.map((x, i) => `<label class="check"><input type="checkbox" data-rit="${i}"><span>${esc(x)}</span></label>`).join('')}</div>
+    <div class="row" style="gap:10px;flex-wrap:wrap;justify-content:center"><button class="btn gold" data-act="ritualDone" disabled>${l.riFinish}</button><button class="btn ghost" data-act="ritualClose">${l.close}</button></div>`;
+  box.hidden = false;
+  box.querySelector('input').focus();
+}
+async function ritualDone() {
+  try { const j = await api('ritual', { body: { done: true } }); S.data.day = j.day; } catch { toast(t().saveFail); }
+  lsSet('tdlc.dayEnd.' + today(), '1');
+  $('#night').hidden = true;
+  toast(t().riDone);
+  render();
+}
+
+// ---------- lab ----------
+function labCard() {
+  const l = t();
+  return card('lab', `<p class="small" style="margin:0">${l.labP}</p><div class="gatefoot"><a class="btn sm" href="/lab.html">${ic('flask-conical')}${l.labOpen}</a></div>`);
+}
+
+// ---------- inicio por modos ----------
+const CARD_FN = {
+  puerta: (lead) => gateCard(lead), plan: (lead) => planCard(lead), ficha: (lead) => fichaCard(lead), tudia: () => dayCard(), guardian: () => guardCard(), noticias: () => newsCard(),
+  estado: estadoCard, huella: huellaCard, zonas: zonasCard, sesgo: sesgoCard, escenarios: escenariosCard, rutina: rutinaCard, reglas: reglasCard, movil: movilCard,
+  vivo: vivoCard, tamano: tamanoCard, dia: diaCard, cierre: cierreCard, revdia: revdiaCard, racha: rachaCard, setups: setupsCard, pregunta: preguntaCard,
+  dinero: dineroCard, ritual: ritualCard, lab: labCard
+};
+function leadOf(mode) {
+  if (mode === 'antes') return S.data.day.gate.openAt ? 'plan' : 'puerta';
+  return mode === 'durante' ? 'ficha' : 'cierre';
+}
+function homeCards(mode) {
+  const off = new Set(S.data.settings.cardsOff || []);
+  const lead = leadOf(mode);
+  const ids = MODE_CARDS[mode].filter((id) => id === lead || !off.has(mode + ':' + id));
+  return [lead, ...ids.filter((id) => id !== lead)];
+}
+function modeBar() {
+  const l = t(), m = curMode(), man = isManual();
+  return `<div class="bar" style="margin:14px 0 0"><div class="modes" role="group" aria-label="${l.modes[m]}" style="margin-left:0">${MODES.map((x) => `<button data-mode="${x}" aria-pressed="${x === m}">${ic(x === 'antes' ? 'sunrise' : x === 'durante' ? 'crosshair' : 'moon')}${l.modes[x]}</button>`).join('')}</div>
+    <button class="focusbtn" data-mode="auto" aria-pressed="${!man}" title="${l.modeAutoP}">${l.modeAuto}</button>
+    ${m === 'durante' ? `<button class="focusbtn" data-act="focusR" aria-pressed="${!!S.data.settings.focusR}">${ic('focus')}${l.focus}</button>` : ''}
+    <button class="btn ghost sm" data-act="customize" style="margin-left:auto">${ic('sliders-horizontal')}${l.customize}</button></div>`;
+}
+function openCustomize() {
+  const l = t(), m = curMode(), d = $('#drawer'), off = new Set(S.data.settings.cardsOff || []), lead = leadOf(m);
+  d.querySelector('.in').innerHTML = `<div class="row"><h3 id="drT">${l.custT} · ${l.modes[m]}</h3><button class="btn ghost" data-act="drawerClose" aria-label="${l.close}">${ic('x')}</button></div><p class="small">${l.custP}</p>
+    ${MODE_CARDS[m].map((id) => `<label class="addrow">${ic(CARD_ICON[id] || (id === 'puerta' ? 'door-open' : id === 'plan' ? 'map' : id === 'ficha' ? 'clipboard-check' : id === 'tudia' ? 'calendar-clock' : id === 'guardian' ? 'shield' : 'newspaper'))}<div>${l.cards[id]}</div><input type="checkbox" data-cardtoggle="${m}:${id}" ${!off.has(m + ':' + id) || id === lead ? 'checked' : ''} ${id === lead ? 'disabled' : ''}></label>`).join('')}
+    <div class="sep" style="border-top:1px solid var(--line);margin:12px 0"></div><button class="btn ghost" data-act="wizard">${l.custRedo}</button>`;
+  d.hidden = false;
+}
+async function toggleCard(key, on) {
+  const cur = new Set(S.data.settings.cardsOff || []);
+  on ? cur.delete(key) : cur.add(key);
+  try { const j = await api('settings', { body: { cardsOff: [...cur] } }); S.data.settings = j.settings; renderHome(); } catch { toast(t().saveFail); }
+}
+
+// ---------- frases que rotan ----------
+let quoteIdx = 0;
+function rotateQuote() {
+  const el = $('.greet .quote');
+  if (!el || RM()) return;
+  el.classList.add('fade');
+  setTimeout(() => { quoteIdx++; const q = t().quotes; el.textContent = q[(quoteIdx + new Date().getDate()) % q.length]; el.classList.remove('fade'); }, 900);
+}
+
+// ---------- arranque guiado (4 pasos) ----------
+let WZ = null;
+const spansToText = (a) => (a || []).map((x) => `${x.from}-${x.to} ${x.name}`.trim()).join('\n');
+const textToSpans = (s) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean).map((x) => { const m = /^(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})\s*(.*)$/.exec(x); return m ? { from: m[1].padStart(5, '0'), to: m[2].padStart(5, '0'), name: m[3] } : null; }).filter(Boolean);
+function openWizard() {
+  const s = S.data.settings;
+  WZ = WZ || { step: 0, v: { name: s.name, why: s.why, riskUsd: s.riskUsd, dayLossUsd: s.dayLossUsd, maxTrades: s.maxTrades, pauseMin: s.pauseMin, autoPause: s.autoPause, rulesOn: [...(s.rulesOn || [])], sessions: spansToText(s.sessions), ritualHour: s.ritualHour } };
+  const l = t(), v = WZ.v, st = WZ.step, d = $('#drawer');
+  const steps = [
+    `<label>${l.name}<input type="text" name="name" maxlength="40" value="${esc(v.name)}"></label><label>${l.why}<textarea name="why" maxlength="400">${esc(v.why)}</textarea></label>`,
+    `<label>${l.risk}<input type="number" name="riskUsd" min="1" step="any" value="${v.riskUsd}"></label><label>${l.dayLoss}<input type="number" name="dayLossUsd" min="1" step="any" value="${v.dayLossUsd}"></label><label>${l.maxTrades}<input type="number" name="maxTrades" min="1" max="50" step="1" value="${v.maxTrades}"></label><label>${l.pauseMinL}<input type="number" name="pauseMin" min="1" max="240" step="1" value="${v.pauseMin}"></label><label class="inline"><input type="checkbox" name="autoPause" ${v.autoPause ? 'checked' : ''}>${l.autoPause}</label>`,
+    `<p class="small" style="margin:0">${l.wzRulesP}</p>${Object.keys(l.rules).map((id) => { const p = proposals().find((x) => x.id === id); return `<label class="inline"><input type="checkbox" name="rule" value="${id}" ${v.rulesOn.includes(id) ? 'checked' : ''}><span>${esc(l.rules[id][0])}${p ? `<br><span class="small">${esc(l.rules[id][1](p.n, p.w, money(p.net), p.w2))}</span>` : ''}</span></label>`; }).join('')}`,
+    `<label>${l.setSessions}<textarea name="sessions">${esc(v.sessions)}</textarea></label><label>${l.setRitual}<input type="time" name="ritualHour" value="${esc(v.ritualHour)}"></label>`
+  ];
+  d.querySelector('.in').innerHTML = `<div class="row"><h3 id="drT">${l.wzT[st]}</h3><span class="small">${l.wzStep(st + 1, 4)}</span></div><div class="steps">${[0, 1, 2, 3].map((i) => `<i class="${i <= st ? 'on' : ''}"></i>`).join('')}</div>
+    <form id="wzform" novalidate>${steps[st]}<p class="err" id="wzerr" hidden></p>
+    <div class="row">${st ? `<button type="button" class="btn ghost" data-act="wzBack">${l.wzBack}</button>` : '<span></span>'}<button type="submit" class="btn gold">${st < 3 ? l.wzNext : l.wzDone}</button></div></form>`;
+  d.hidden = false;
+  const f = $('#wzform');
+  f.querySelector('input,textarea').focus();
+  f.addEventListener('submit', async (e) => { e.preventDefault(); wzCollect(f); if (WZ.step < 3) { WZ.step++; openWizard(); } else await wzSave(); });
+}
+function wzCollect(f) {
+  const fd = new FormData(f), v = WZ.v;
+  for (const k of ['name', 'why', 'riskUsd', 'dayLossUsd', 'maxTrades', 'pauseMin', 'sessions', 'ritualHour']) if (fd.has(k)) v[k] = fd.get(k);
+  if (WZ.step === 1) v.autoPause = fd.get('autoPause') === 'on';
+  if (WZ.step === 2) v.rulesOn = fd.getAll('rule');
+}
+async function wzSave() {
+  const v = WZ.v;
+  try {
+    const j = await api('settings', { body: { ...v, sessions: textToSpans(v.sessions), onboarded: true } });
+    S.data.settings = j.settings; S.data.firstRun = false; WZ = null;
+    $('#drawer').hidden = true; toast(t().setSaved); render();
+  } catch { const e = $('#wzerr'); e.hidden = false; e.textContent = t().saveFail; }
+}
+
+// ---------- journal: mas numeros, cortes y frases ----------
+function journalExtras(inMonth) {
+  const l = t(), reviews = S.data.reviews || {};
+  if (!inMonth.length) return '';
+  const byDay = {};
+  for (const x of inMonth) (byDay[chiDate(x.closedAt)] ||= []).push(x);
+  const dayNets = Object.entries(byDay).map(([d, a]) => [d, netOf(a)]).sort((a, b) => a[1] - b[1]);
+  let streak = 0, cur = 0;
+  for (const x of inMonth.slice().sort((a, b) => a.closedAt - b.closedAt)) { cur = x.net < 0 ? cur + 1 : 0; streak = Math.max(streak, cur); }
+  const fees = inMonth.reduce((a, x) => a + (x.fees || 0), 0);
+  const more = `<div class="stats4" style="margin-top:10px">
+    <div><span>${l.more.best}</span><b class="up">${money(dayNets.at(-1)[1])}</b><span>${esc(dayLabel(dayNets.at(-1)[0]))}</span></div>
+    <div><span>${l.more.worst}</span><b class="down">${money(dayNets[0][1])}</b><span>${esc(dayLabel(dayNets[0][0]))}</span></div>
+    <div><span>${l.more.fees}</span><b>${money(fees, false)}</b></div>
+    <div><span>${l.more.perDay}</span><b>${(inMonth.length / Object.keys(byDay).length).toFixed(1)}</b></div>
+    <div><span>${l.more.dur}</span><b>${esc(l.dur(median(inMonth.filter((x) => x.openedAt).map(durMin))))}</b></div>
+    <div><span>${l.more.streak}</span><b>${streak}</b></div></div>`;
+  const cut = (title, groups) => `<div><p class="small" style="margin:0 0 6px">${title}</p><div class="bars">${(() => { const mx = Math.max(1, ...groups.map((g) => Math.abs(g.net))); return groups.map((g) => `<div class="br"><span>${esc(g.k)} <span class="small">${g.n}</span></span><div class="tr"><i style="width:${(Math.abs(g.net) / mx) * 100}%;background:var(--${g.net >= 0 ? 'up' : 'down'})"></i></div><span class="v ${cls(g.net)}">${money(g.net)}</span></div>`).join(''); })()}</div></div>`;
+  const grp = (fn, order, label) => order.map((k) => { const a = inMonth.filter((x) => x.openedAt && fn(x) === k); return { k: label(k), n: a.length, net: netOf(a), a }; }).filter((g) => g.n);
+  const sess = grp((x) => sessOf(x.openedAt), ['asia', 'london', 'nyam', 'nypm'], (k) => l.cutSess[k]);
+  const dow = grp((x) => (new Date(chiDate(x.openedAt) + 'T12:00:00Z').getUTCDay() + 6) % 7, [0, 1, 2, 3, 4, 5, 6], (k) => l.wd[k]);
+  const durB = (m) => (m < 5 ? '<5 min' : m < 15 ? '5-15 min' : m < 60 ? '15-60 min' : '>60 min');
+  const dur = grp((x) => durB(durMin(x)), ['<5 min', '5-15 min', '15-60 min', '>60 min'], (k) => k);
+  const emo = grp((x) => (reviews[x.id] && reviews[x.id].emotion) || '', Object.keys(EMO_ICON), (k) => l.emotions[k]);
+  // frases: lo peor y lo mejor de cada corte
+  const ins = [];
+  const worst = (g) => g.length ? g.slice().sort((a, b) => a.net - b.net)[0] : null;
+  const best = (g) => g.length ? g.slice().sort((a, b) => b.net - a.net)[0] : null;
+  const en = S.lang === 'en';
+  if (sess.length > 1) { const w = worst(sess), b = best(sess); ins.push(['bad', en ? `${w.k}: ${money(w.net)} over ${w.n} trades · you win ${winOf(w.a)}` : `${w.k}: ${money(w.net)} en ${w.n} trades · ganas ${winOf(w.a)}`]); if (b.net > 0) ins.push(['good', en ? `${b.k}: ${money(b.net)} · you win ${winOf(b.a)}` : `${b.k}: ${money(b.net)} · ganas ${winOf(b.a)}`]); }
+  if (dur.length > 1) { const w = worst(dur); ins.push(['bad', en ? `${w.k}: ${money(w.net)} over ${w.n} trades` : `${w.k}: ${money(w.net)} en ${w.n} trades`]); }
+  if (dow.length > 1) { const w = worst(dow); ins.push(['bad', `${w.k}: ${money(w.net)}`]); }
+  ins.push(['', `${l.more.fees}: ${money(fees, false)}`]);
+  return `${more}<div class="jgrid" style="margin-top:18px"><div class="card"><div class="ch"><h2>${ic('chart-line')}${l.cutT}</h2></div>${cut(l.cutHour, sess)}${cut(l.cutDow, dow)}${cut(l.cutDur, dur)}${emo.length ? cut(l.cutEmo, emo) : ''}</div>
+    <div class="card"><div class="ch"><h2>${ic('sparkles')}${l.insT}</h2></div><ul class="ins">${ins.slice(0, 5).map(([c, x]) => `<li class="${c}">${esc(x)}</li>`).join('')}</ul></div></div>`;
+}
+
+// ---------- revision: progreso 8 semanas y carta ----------
+function weeksBack(n) { const w0 = mondayOf(today()); return [...Array(n)].map((_, i) => addDays(w0, -7 * (n - 1 - i))); }
+function weekStats(wk) {
+  const end = addDays(wk, 6);
+  const items = allRules().items.filter((o) => { const d = chiDate(o.tr.closedAt); return d >= wk && d <= end; });
+  const T = items.map((o) => o.tr);
+  const days = new Set(T.map((x) => chiDate(x.closedAt))).size;
+  const clean = items.filter((o) => !o.breaks.length);
+  return { wk, n: T.length, net: netOf(T), rules: netOf(clean.map((o) => o.tr)), disc: T.length ? Math.round((clean.length / T.length) * 100) : null, perDay: days ? T.length / days : 0 };
+}
+function progressHTML() {
+  const l = t(), W = weeksBack(8).map(weekStats);
+  const mk = today().slice(0, 7);
+  const month = allRules().items.filter((o) => chiDate(o.tr.closedAt).slice(0, 7) === mk);
+  const mT = month.map((o) => o.tr);
+  const leaks = {};
+  for (const o of month) for (const b of o.breaks) leaks[b] = (leaks[b] || 0) + o.tr.net;
+  const topLeak = Object.entries(leaks).sort((a, b) => a[1] - b[1])[0];
+  const weeksM = W.filter((w) => w.wk.slice(0, 7) === mk && w.n);
+  const bestW = weeksM.slice().sort((a, b) => b.net - a.net)[0];
+  const refl = Object.entries(S.data.weeks || {}).filter(([k]) => k.slice(0, 7) === mk).sort().pop();
+  const letter = mT.length ? l.letter({ n: mT.length, days: new Set(mT.map((x) => chiDate(x.closedAt))).size, net: money(netOf(mT)), rules: money(netOf(month.filter((o) => !o.breaks.length).map((o) => o.tr))), best: bestW ? dayLabel(bestW.wk) : '', leak: topLeak ? `${l.leaks[topLeak[0]]} (${money(topLeak[1])})` : '', rule: refl && refl[1].rule }) : l.noData;
+  return `<div class="jgrid" style="margin-top:14px">
+    <div class="card"><div class="ch"><h2>${ic('chart-line')}${l.prT}</h2></div><div class="lw sm" id="progChart"></div><p class="small" style="margin:0">${l.prDisc}</p></div>
+    <div class="card"><div class="ch"><h2>${ic('calendar-clock')}${l.revDays}</h2></div><table><thead><tr><th></th><th class="n">${l.sTrades}</th><th class="n">${l.prPerDay}</th><th class="n">%</th><th class="n">${l.revReal}</th></tr></thead><tbody>
+      ${W.map((w) => `<tr><td>${esc(dayLabel(w.wk))}</td><td class="n">${w.n || '—'}</td><td class="n">${w.n ? w.perDay.toFixed(1) : '—'}</td><td class="n">${w.disc != null ? w.disc + '%' : '—'}</td><td class="n ${cls(w.net)}">${w.n ? money(w.net) : '—'}</td></tr>`).join('')}</tbody></table></div>
+    </div>
+    <div class="card" style="margin-top:18px"><div class="ch"><h2>${ic('notebook-pen')}${l.prLetter}</h2></div><div class="letter"><p>${esc(letter)}</p><p class="sig">— TDL Command</p></div></div>`;
+}
+async function mountProgress() {
+  const el = $('#progChart');
+  if (!el) return;
+  let LW;
+  try { LW = await loadLWC(); } catch { el.classList.add('fail'); return; }
+  if (!el.isConnected) return;
+  const W = weeksBack(8).map(weekStats).filter((w) => w.disc != null);
+  const chart = LW.createChart(el, { ...chartOpts(el), timeScale: { borderColor: 'rgba(255,255,255,.1)', timeVisible: false } , localization: {} });
+  autoWidth(chart, el);
+  const sr = chart.addLineSeries({ color: '#e6b964', lineWidth: 2, priceLineVisible: false });
+  sr.setData(W.map((w) => ({ time: w.wk, value: w.disc })));
+  chart.timeScale().fitContent();
+}
+function estadoResHTML(wkTrades) {
+  const l = t(), E = (S.trades && S.trades.estados) || {};
+  const good = [], bad = [];
+  for (const x of wkTrades) { const e = E[chiDate(x.openedAt || x.closedAt)]; if (!e) continue; (estLow(e) ? bad : good).push(x); }
+  if (!good.length && !bad.length) return card('estado', `<p class="mute">${l.estNone}</p>`).replace(l.cards.estado, l.estRes);
+  const row = (label, a) => `<li><span>${label} <span class="tag">${a.length}</span></span><span><b class="num ${cls(netOf(a))}">${money(netOf(a))}</b> <span class="small">${winOf(a)}</span></span></li>`;
+  return card('estado', `<ul class="list">${row(l.estGood, good)}${row(l.estBad, bad)}</ul>`).replace(l.cards.estado, l.estRes);
+}
+
+// foto de perfil: se recorta a un cuadrado de 160 px y se guarda en tu cuenta
+async function setAvatar(file) {
+  if (!file) return;
+  try {
+    const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const c = document.createElement('canvas'); c.width = c.height = 160;
+    const k = Math.min(img.width, img.height);
+    c.getContext('2d').drawImage(img, (img.width - k) / 2, (img.height - k) / 2, k, k, 0, 0, 160, 160);
+    const j = await api('settings', { body: { avatar: c.toDataURL('image/jpeg', 0.8) } });
+    S.data.settings = j.settings; openSettings(); render();
+  } catch { toast(t().saveFail); }
 }
 
 // ---------- utilidades de UI ----------
@@ -1051,6 +1709,12 @@ document.addEventListener('click', async (e) => {
   if (d.day) { S.selDay = d.day; S.selTrade = null; renderJournal(); return; }
   if (d.trade) { S.selTrade = d.trade; renderJournal(); const el = $('#detail'); if (el) el.scrollIntoView({ behavior: RM() ? 'auto' : 'smooth', block: 'start' }); return; }
   if (d.week) { S.week = d.week; renderRevision(); return; }
+  if (d.revtab) { e.preventDefault(); S.revTab = d.revtab; renderRevision(); return; }
+  if (d.mode) { if (d.mode === 'auto') lsSet('tdlc.mode.' + today(), null); else lsSet('tdlc.mode.' + today(), d.mode); renderHome(); return; }
+  if (d.est) { const [k, v] = d.est.split(':'); estDraft = { ...(estDraft || S.data.day.estado || { sleep: 3, mood: 3, stake: 3 }), [k]: +v }; renderHome(); return; }
+  if (d.rule) { setRule(d.rule, d.on === '1'); return; }
+  if (d.q) { qAnswer = answer(+d.q); renderHome(); return; }
+  if (d.goto) { const x = allTrades().find((y) => y.id === d.goto); if (x) { S.month = chiDate(x.closedAt).slice(0, 7); S.selDay = chiDate(x.closedAt); S.selTrade = x.id; location.hash = '#journal'; } return; }
   if (d.month) { S.month = d.month; S.selDay = null; S.selTrade = null; renderJournal(); return; }
   switch (d.act) {
     case 'login': loginErr = ''; openLogin(1); break;
@@ -1067,8 +1731,21 @@ document.addEventListener('click', async (e) => {
     case 'pause': startPause({ reason: 'manual' }); break;
     case 'pauseEarly': endPause('early'); break;
     case 'pauseBack': endPause('done'); break;
-    case 'pauseDay': endPause('day'); break;
+    case 'pauseDay': lsSet('tdlc.dayEnd.' + today(), '1'); endPause('day'); break;
     case 'replay': playReplay(); break;
+    case 'avatarDel': try { const j = await api('settings', { body: { avatar: '' } }); S.data.settings = j.settings; openSettings(); render(); } catch { toast(t().saveFail); } break;
+    case 'estSave': try { const v = estDraft || S.data.day.estado || { sleep: 3, mood: 3, stake: 3 }; const j = await api('estado', { body: v }); S.data.day = j.day; estDraft = null; if (S.trades) (S.trades.estados ||= {})[today()] = j.day.estado; toast(t().estSaved); renderHome(); } catch { toast(t().saveFail); } break;
+    case 'focusR': try { const j = await api('settings', { body: { focusR: !S.data.settings.focusR } }); S.data.settings = j.settings; renderHome(); } catch { toast(t().saveFail); } break;
+    case 'customize': openCustomize(); break;
+    case 'wizard': WZ = null; openWizard(); break;
+    case 'wzBack': { const f = $('#wzform'); if (f) wzCollect(f); WZ.step = Math.max(0, WZ.step - 1); openWizard(); break; }
+    case 'ritualOpen': openRitual(); break;
+    case 'ritualClose': $('#night').hidden = true; break;
+    case 'ritualDone': ritualDone(); break;
+    case 'buyOpen': S.buyOpen = true; renderBuy(); break;
+    case 'buyStart': buyAction('start'); break;
+    case 'buyCancel': if (S.data.day.buy && !S.data.day.buy.end) buyAction('cancel'); else { S.buyOpen = false; renderBuy(); } break;
+    case 'buyGo': buyAction('buy'); break;
     case 'pushToggle': togglePush(); break;
     case 'weekSave': saveWeek(); break;
     case 'refreshTrades': S.trades = null; renderJournal(); await loadTrades(); render(); break;
@@ -1077,6 +1754,10 @@ document.addEventListener('click', async (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.matches('[data-gate]')) onGateCheck(e.target);
+  if (e.target.matches('[data-sym]')) { lsSet('tdlc.sym', e.target.value); renderHome(); return; }
+  if (e.target.matches('[data-cardtoggle]')) toggleCard(e.target.dataset.cardtoggle, e.target.checked);
+  if (e.target.matches('[data-rit]')) { const all = [...document.querySelectorAll('[data-rit]')]; const b = $('[data-act=ritualDone]'); if (b) b.disabled = !all.every((x) => x.checked); }
+  if (e.target.matches('#avatarFile')) setAvatar(e.target.files && e.target.files[0]);
   if (e.target.matches('#fform select')) S.ficha.fam = e.target.value;
 });
 document.addEventListener('keydown', (e) => {
@@ -1084,8 +1765,16 @@ document.addEventListener('keydown', (e) => {
   if (!$('#login').hidden) $('#login').hidden = true;
   else if (!$('#drawer').hidden && S.data && !S.data.firstRun) $('#drawer').hidden = true;
   else if (!$('#breath').hidden) closeBreath();
+  else if (!$('#night').hidden) $('#night').hidden = true;
+  else if (!$('#buy').hidden && !(S.data.day.buy && !S.data.day.buy.end)) { S.buyOpen = false; renderBuy(); }
 });
 addEventListener('hashchange', route);
+document.addEventListener('submit', (e) => {
+  if (e.target.id !== 'qform') return;
+  e.preventDefault();
+  const q = new FormData(e.target).get('q');
+  if (q) { qAnswer = askText(String(q)); renderHome(); }
+});
 
 // ---------- arranque ----------
 let timers = [];
@@ -1103,7 +1792,7 @@ async function startApp() {
   }
   S.phase = 'app';
   render();
-  if (S.data.firstRun) openSettings(true);
+  if (S.data.firstRun || !S.data.settings.onboarded) openWizard();
   await Promise.allSettled([loadPlan().then(render), loadTrades().then(render), loadNews().then(render)]);
   timers.forEach(clearInterval);
   const visible = () => document.visibilityState === 'visible' && S.phase === 'app';
@@ -1111,6 +1800,7 @@ async function startApp() {
     setInterval(async () => { if (!visible()) return; try { await loadState(); render(); } catch { /* sigue */ } }, 60e3),
     setInterval(async () => { if (!visible()) return; await loadTrades(); render(); }, 3 * 60e3),
     setInterval(async () => { if (!visible()) return; await Promise.allSettled([loadPlan(), loadNews()]); render(); }, 10 * 60e3),
+    setInterval(() => { if (visible() && S.view === 'inicio') rotateQuote(); }, 30e3),
     // cuentas atras de noticias; al entrar o salir del cierre por noticia se vuelve a pintar el inicio
     setInterval(() => {
       if (!visible()) return;

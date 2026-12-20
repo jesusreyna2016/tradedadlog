@@ -133,6 +133,84 @@ export const T = {
     pushDenied: 'El navegador tiene los avisos bloqueados para esta web. Actívalos en los ajustes del navegador.',
     pushNo: 'Este navegador no puede recibir avisos.', pushIos: 'En iPhone: primero agrega TDL Command a la pantalla de inicio (Compartir > Agregar a inicio) y actívalos desde ahí.',
     pushFail: 'No pude activar los avisos. Inténtalo otra vez.',
+    // v3
+    modes: { antes: 'Antes', durante: 'Durante', despues: 'Después' }, modeAuto: 'Auto', modeAutoP: 'cambia solo con tu día', focus: 'Enfoque', customize: 'Personalizar',
+    custT: 'Tarjetas de este modo', custP: 'Elige qué ves en cada momento del día.', custRedo: 'Rehacer el arranque guiado',
+    cards: { puerta: 'La puerta', plan: 'Plan del día', estado: 'Cómo llegas', huella: 'Huella de riesgo', noticias: 'Noticias', zonas: 'Mapa de zonas', sesgo: 'Sesgo', escenarios: 'Escenarios A y B', rutina: 'Tu rutina', reglas: 'Tus reglas', movil: 'En tu teléfono', ficha: 'Ficha del trade', vivo: 'En vivo', guardian: 'Guardián de cuentas', tamano: 'Tamaño que se gana', dia: 'Cómo va el día', tudia: 'Tu día', cierre: 'Resumen al cierre', revdia: 'Revisión del día', racha: 'Racha', setups: 'Setups', pregunta: 'Pregúntale a tu journal', dinero: 'Dinero y cuentas', ritual: 'Ritual de noche', lab: 'Lab' },
+    stale: (t) => `Datos de ${t}`, zonesStale: (t) => `Las zonas son de ${t}: el plan intradía no se ha actualizado.`, planStale: (t) => `Este plan es de ${t}: los agentes que lo escriben no han corrido desde entonces.`,
+    planCrypto: 'Plan cripto', sym: 'Mercado',
+    // estado
+    estP: 'Antes de abrir: ¿cómo llegas hoy?', estSleep: 'Sueño', estMood: 'Ánimo', estStake: 'Presión por el dinero', estLow: 'Hoy llegas cansado o presionado: opera a medio riesgo o no operes.', estOk: 'Llegas bien. Sigue tu plan.', estSave: 'Guardar', estSaved: 'Check-in guardado.',
+    // huella
+    hP: 'Qué tanto se parece este momento a los que te han costado.', hLow: 'Tranquilo', hMid: 'Con cuidado', hHigh: 'Mejor espera',
+    hF: { lost: 'Hoy perdiste una cuenta', estado: 'Llegas cansado o presionado', asia: 'Sesión de Asia o de noche', loss: 'Perdiste hace menos de 30 min', fast: 'Otro trade hace menos de 10 min', noplan: 'El plan no da entrada (WAIT o viejo)', nml: 'Precio lejos de tus zonas' },
+    hEv: (a, b, c) => `${a}: ganaste el ${b} de las veces (${c} trades).`, hEvRest: 'El resto', hNone: 'Nada pesa ahora mismo.',
+    // zonas
+    zNow: 'Precio ahora', zNml: 'Tierra de nadie', zIn: (g, s) => `El precio está en la zona ${g} de ${s}. Espera la vela de 5 min que confirme.`, zNear: (d, g) => `A ${d} pts de la zona ${g} más cercana.`, zNoPrice: 'Sin precio reciente para este mercado.',
+    // sesgo
+    bDir: { LONG: 'Alcista', SHORT: 'Bajista', NEUTRAL: 'Neutral' }, bRegime: 'Régimen', bChop: 'Chop', bStretch: 'Estiramiento', bEvery: 'Se recalcula cada 15 min.',
+    // escenarios
+    scA: 'Escenario A', scB: 'Escenario B', scInv: 'Invalida', scNone: 'Este plan no trae escenarios para este mercado.', scTarget: 'Objetivo',
+    // rutina
+    rNone: 'Agrega tus bloques del día en Ajustes (familia, sesión, descanso).', rNow: 'Ahora', rNext: 'Después',
+    // reglas
+    rlBase: 'Tus reglas', rlRisk: (s) => `Riesgo $${s.riskUsd} por trade · límite $${s.dayLossUsd} · máximo ${s.maxTrades} trades · pausa ${s.pauseMin} min`,
+    rlProp: 'Reglas que te propongo con tus números', rlAccept: 'Aceptar', rlRemove: 'Quitar', rlOn: 'Aceptada: ya está en tu puerta', rlNone: 'Con tus trades de estos días no veo una regla nueva que proponer.',
+    rules: {
+      r15: ['Nada de entradas en los 15 min después de una pérdida', (n, w, net, w2) => `${n} trades abiertos a menos de 15 min de perder ganaron el ${w} y sumaron ${net}. El resto ganó el ${w2}.`, 'Pasaron 15 min desde mi última pérdida'],
+      rasia: ['En Asia, máximo 2 trades', (n, w, net, w2) => `En Asia hiciste ${n} trades: ganaron el ${w} y sumaron ${net}. Fuera de Asia ganaste el ${w2}.`, 'Si es Asia: llevo menos de 2 trades'],
+      r2l: ['Paro el día después de 2 pérdidas seguidas', (n, w, net, w2) => `${n} trades después de 2 pérdidas seguidas ganaron el ${w} y sumaron ${net}. El resto ganó el ${w2}.`, 'No vengo de 2 pérdidas seguidas hoy'],
+      rfast: ['Un trade cada 10 min como mucho', (n, w, net, w2) => `${n} trades abiertos a menos de 10 min del anterior ganaron el ${w} y sumaron ${net}. El resto ganó el ${w2}.`, 'Pasaron 10 min desde mi último trade']
+    },
+    // movil
+    mvP: 'Avisos de pérdida y pausa, trade sin stop, poco margen y precio en tu zona.',
+    // vivo
+    vNone: 'Sin posiciones abiertas.', vSize: 'tamaño', vEntry: 'entrada', vStop: 'con stop', vNoStop: 'SIN STOP',
+    // tamano
+    tzP: 'Tu riesgo por trade según tu disciplina reciente.', tzWhy: { full: 'Tus últimos 3 días cumpliste tus reglas.', half: 'En tus últimos 3 días rompiste reglas alguna vez.', quarter: 'Tus últimos 3 días rompiste reglas: gana el tamaño de vuelta.', estado: 'Hoy llegas cansado o presionado.' }, tzToday: (v) => `Hoy: hasta $${v} por trade`,
+    // dia
+    dP: (r, rg) => `El precio recorrió el ${r}% de su rango diario${rg ? `, régimen ${rg}` : ''}.`, dLag: 'Velas de 5 min con hasta 1 h de retraso.',
+    // cierre
+    ciPrice: 'Qué hizo el precio', ciYou: 'Qué hiciste tú', ciRules: 'Tus reglas', ciYouTxt: (n, net, w) => `${n} trades, ${net}, ganaste el ${w}.`, ciNone: 'Hoy no operaste. También cuenta.',
+    ciClean: 'Hoy cumpliste todas tus reglas.', ciBroke: (n, c) => `${n} trades rompieron una regla; te costaron ${c}.`, ciEnd: 'Terminar el día',
+    // revdia
+    rdNone: 'Ningún trade de hoy rompió tus reglas.', rdOpen: 'Revisar',
+    // racha
+    rcDays: (n) => `${n} ${n === 1 ? 'día' : 'días'} seguidos cumpliendo tus reglas`, rcZero: 'Hoy empieza una racha nueva.', rcLegend: 'Últimos 30 días: verde cumpliste, rojo rompiste una regla.',
+    // setups
+    stNone: 'Pon el setup en tus fichas o revisiones y aquí verás cuál funciona.', stSpent: 'se gastó: últimos 5 en pérdida', stN: (n, w) => `${n} trades · ganan ${w}`,
+    // pregunta
+    qP: 'Preguntas con respuesta de tus propios números.', qList: ['¿Cuál es mi peor hora?', '¿Cómo me va después de una pérdida?', '¿Qué día de la semana opero peor?', '¿Cuánto pago en comisiones?', '¿Cuál es mi mejor setup?', '¿Cuánto duran mis trades ganadores?'],
+    qAns: {
+      hour: (h, net, n, bh, bnet) => `Tu peor franja es ${h}: ${net} en ${n} trades. La mejor es ${bh}: ${bnet}.`,
+      loss: (w1, n1, w2) => `Después de una pérdida ganas el ${w1} (${n1} trades). El resto del tiempo ganas el ${w2}.`,
+      dow: (d, net, bd, bnet) => `Tu peor día es ${d} (${net}). El mejor es ${bd} (${bnet}).`,
+      fees: (f, n, pct) => `Pagaste ${f} en comisiones en ${n} trades: el ${pct} de lo que perdiste.`,
+      setup: (s, w, net) => `Tu mejor setup es "${s}": gana el ${w} y suma ${net}.`, setupNone: 'Todavía no hay setups en tus revisiones.',
+      dur: (a, b) => `Tus ganadores duran ${a} de mediana y tus perdedores ${b}.`
+    },
+    qNoData: 'Todavía no hay trades suficientes.', qType: 'O escribe una pregunta', qAsk: 'Preguntar', qUnknown: 'Esa no la sé responder todavía. Prueba con una de las preguntas de arriba.',
+    // dinero
+    mnSpent: 'Gastado en cuentas', mnPaid: 'Cobrado', mnNet: 'Neto', mnBought: (n) => `${n} cuentas`, mnLost: (n) => `${n} perdidas`, mnPrice: 'Pon el precio de cada cuenta en Ajustes para ver lo gastado.',
+    mnBuy: 'Voy a comprar otra cuenta', buyT: 'Antes de comprar otra cuenta', buyP: 'Espera 10 minutos. Si sigues queriendo comprarla después, adelante.',
+    buyQ: '¿Por qué la quieres comprar ahora?', buyStats: (lost, spent) => `Este mes perdiste ${lost} cuentas${spent ? ` y gastaste ${spent}` : ''}.`, buyCancel: 'Mejor no la compro', buyDone: 'Ya pasaron 10 min', buyGo: 'Sigo queriendo comprarla',
+    // ritual
+    riP: (h) => (h ? `Tu ritual empieza a las ${h}.` : 'Elige la hora de tu ritual en Ajustes.'), riGo: 'Hacer mi ritual', riDone: 'Ritual hecho. Descansa.',
+    riSteps: ['Cierra la plataforma', 'Anota tu día en una línea', 'Revisa un trade, el que más te enseñó', 'Apaga la pantalla y descansa'], riT: 'Ritual de noche', riFinish: 'Listo, a dormir',
+    // lab
+    labP: 'Qué reglas e ideas tienen ventaja medida con tus datos.', labOpen: 'Abrir el Lab',
+    // ajustes y arranque
+    setSessions: 'Tus sesiones (una por línea: 08:30-11:00 NY)', setBlocks: 'Tu rutina (una por línea: 06:30-07:30 Familia)', setRitual: 'Hora de tu ritual de noche', setPrice: 'Precio de cada cuenta ($)', setAvatar: 'Tu foto', setAvatarDel: 'Quitar foto', setFocus: 'Modo enfoque: en Durante ves R en lugar de $',
+    wzT: ['Tu porqué', 'Tu riesgo', 'Tus reglas', 'Tus sesiones'], wzNext: 'Siguiente', wzBack: 'Atrás', wzDone: 'Empezar', wzStep: (a, b) => `Paso ${a} de ${b}`,
+    wzRulesP: 'Elige las reglas que quieres en tu puerta. Las propuestas salen de tus trades.',
+    // journal cortes
+    cutT: 'Cortes', cutHour: 'Por sesión', cutDow: 'Por día', cutDur: 'Por duración', cutEmo: 'Por emoción', cutSess: { asia: 'Asia', london: 'Londres', nyam: 'NY mañana', nypm: 'NY tarde' },
+    more: { best: 'Mejor día', worst: 'Peor día', fees: 'Comisiones', perDay: 'Trades por día', dur: 'Duración mediana', streak: 'Pérdidas seguidas (máx.)' },
+    insT: 'Lo que dicen tus números',
+    // progreso
+    tabWeek: 'Esta semana', tabProg: 'Tu progreso', prT: 'Tu progreso · últimas 8 semanas', prDisc: 'Trades que cumplieron tus reglas', prPerDay: 'Trades por día', prLetter: 'Tu carta del mes',
+    letter: (o) => `Este mes hiciste ${o.n} trades en ${o.days} días y terminaste en ${o.net}. Con tus reglas habrías quedado en ${o.rules}. ${o.best ? `Tu mejor semana fue la del ${o.best}. ` : ''}${o.leak ? `Lo que más te costó: ${o.leak}. ` : ''}${o.rule ? `Para el mes que viene te propusiste: "${o.rule}". ` : ''}Un día a la vez.`,
+    estRes: 'Cómo llegaste y cómo te fue', estGood: 'Días que llegaste bien', estBad: 'Días que llegaste cansado o presionado', estNone: 'Haz tu check-in antes de abrir para ver esto.'
   },
   en: {
     nav: ['How it works', 'Features', 'Questions'], login: 'Sign in',
@@ -253,5 +331,60 @@ export const T = {
     pushDenied: 'The browser has alerts blocked for this site. Allow them in the browser settings.',
     pushNo: 'This browser cannot receive alerts.', pushIos: 'On iPhone: first add TDL Command to your home screen (Share > Add to Home Screen) and turn them on from there.',
     pushFail: 'I could not turn on alerts. Try again.',
+    modes: { antes: 'Before', durante: 'During', despues: 'After' }, modeAuto: 'Auto', modeAutoP: 'switches with your day', focus: 'Focus', customize: 'Customize',
+    custT: 'Cards in this mode', custP: 'Choose what you see at each moment of the day.', custRedo: 'Redo the guided setup',
+    cards: { puerta: 'The gate', plan: "Today's plan", estado: 'How you show up', huella: 'Risk footprint', noticias: 'News', zonas: 'Zone map', sesgo: 'Bias', escenarios: 'Scenarios A and B', rutina: 'Your routine', reglas: 'Your rules', movil: 'On your phone', ficha: 'Trade ticket', vivo: 'Live', guardian: 'Account guardian', tamano: 'Earned size', dia: 'How the day is going', tudia: 'Your day', cierre: 'Close summary', revdia: "Today's review", racha: 'Streak', setups: 'Setups', pregunta: 'Ask your journal', dinero: 'Money and accounts', ritual: 'Night ritual', lab: 'Lab' },
+    stale: (t) => `Data from ${t}`, zonesStale: (t) => `The zones are from ${t}: the intraday plan has not updated.`, planStale: (t) => `This plan is from ${t}: the agents that write it have not run since.`,
+    planCrypto: 'Crypto plan', sym: 'Market',
+    estP: 'Before you open: how do you show up today?', estSleep: 'Sleep', estMood: 'Mood', estStake: 'Money pressure', estLow: 'You are tired or under pressure today: trade at half risk or do not trade.', estOk: 'You show up well. Follow your plan.', estSave: 'Save', estSaved: 'Check-in saved.',
+    hP: 'How much this moment looks like the ones that cost you.', hLow: 'Calm', hMid: 'Careful', hHigh: 'Better wait',
+    hF: { lost: 'You lost an account today', estado: 'You are tired or under pressure', asia: 'Asia or night session', loss: 'You lost less than 30 min ago', fast: 'Another trade less than 10 min ago', noplan: 'The plan gives no entry (WAIT or old)', nml: 'Price far from your zones' },
+    hEv: (a, b, c) => `${a}: you won ${b} of the time (${c} trades).`, hEvRest: 'The rest', hNone: 'Nothing weighs right now.',
+    zNow: 'Price now', zNml: "No man's land", zIn: (g, s) => `Price is in the ${g} ${s} zone. Wait for the 5-min candle to confirm.`, zNear: (d, g) => `${d} pts from the nearest ${g} zone.`, zNoPrice: 'No recent price for this market.',
+    bDir: { LONG: 'Bullish', SHORT: 'Bearish', NEUTRAL: 'Neutral' }, bRegime: 'Regime', bChop: 'Chop', bStretch: 'Stretch', bEvery: 'Recalculated every 15 min.',
+    scA: 'Scenario A', scB: 'Scenario B', scInv: 'Invalid if', scNone: 'This plan has no scenarios for this market.', scTarget: 'Target',
+    rNone: 'Add your day blocks in Settings (family, session, rest).', rNow: 'Now', rNext: 'Next',
+    rlBase: 'Your rules', rlRisk: (s) => `Risk $${s.riskUsd} per trade · limit $${s.dayLossUsd} · max ${s.maxTrades} trades · pause ${s.pauseMin} min`,
+    rlProp: 'Rules I suggest from your numbers', rlAccept: 'Accept', rlRemove: 'Remove', rlOn: 'Accepted: it is in your gate now', rlNone: 'From your recent trades I see no new rule to suggest.',
+    rules: {
+      r15: ['No entries in the 15 min after a loss', (n, w, net, w2) => `${n} trades opened less than 15 min after a loss won ${w} and added up to ${net}. The rest won ${w2}.`, '15 min have passed since my last loss'],
+      rasia: ['In Asia, 2 trades max', (n, w, net, w2) => `In Asia you made ${n} trades: they won ${w} and added up to ${net}. Outside Asia you won ${w2}.`, 'If it is Asia: I have made fewer than 2 trades'],
+      r2l: ['I stop the day after 2 losses in a row', (n, w, net, w2) => `${n} trades after 2 losses in a row won ${w} and added up to ${net}. The rest won ${w2}.`, 'I am not coming off 2 losses in a row today'],
+      rfast: ['One trade every 10 min at most', (n, w, net, w2) => `${n} trades opened less than 10 min after the previous one won ${w} and added up to ${net}. The rest won ${w2}.`, '10 min have passed since my last trade']
+    },
+    mvP: 'Alerts for a loss and pause, a trade without a stop, low margin and price at your zone.',
+    vNone: 'No open positions.', vSize: 'size', vEntry: 'entry', vStop: 'with stop', vNoStop: 'NO STOP',
+    tzP: 'Your risk per trade based on your recent discipline.', tzWhy: { full: 'You kept your rules in your last 3 days.', half: 'You broke a rule at some point in your last 3 days.', quarter: 'You broke rules in your last 3 days: earn the size back.', estado: 'You are tired or under pressure today.' }, tzToday: (v) => `Today: up to $${v} per trade`,
+    dP: (r, rg) => `Price has covered ${r}% of its daily range${rg ? `, ${rg} regime` : ''}.`, dLag: '5-min candles, up to 1 h behind.',
+    ciPrice: 'What price did', ciYou: 'What you did', ciRules: 'Your rules', ciYouTxt: (n, net, w) => `${n} trades, ${net}, you won ${w}.`, ciNone: 'You did not trade today. That counts too.',
+    ciClean: 'You kept all your rules today.', ciBroke: (n, c) => `${n} trades broke a rule; they cost you ${c}.`, ciEnd: 'End the day',
+    rdNone: 'No trade today broke your rules.', rdOpen: 'Review',
+    rcDays: (n) => `${n} ${n === 1 ? 'day' : 'days'} in a row keeping your rules`, rcZero: 'A new streak starts today.', rcLegend: 'Last 30 days: green you kept them, red you broke a rule.',
+    stNone: 'Add the setup to your tickets or reviews and you will see which one works here.', stSpent: 'worn out: last 5 lost', stN: (n, w) => `${n} trades · win ${w}`,
+    qP: 'Questions answered with your own numbers.', qList: ['What is my worst time of day?', 'How do I do after a loss?', 'Which weekday do I trade worst?', 'How much do I pay in fees?', 'What is my best setup?', 'How long do my winners last?'],
+    qAns: {
+      hour: (h, net, n, bh, bnet) => `Your worst window is ${h}: ${net} over ${n} trades. The best is ${bh}: ${bnet}.`,
+      loss: (w1, n1, w2) => `After a loss you win ${w1} (${n1} trades). The rest of the time you win ${w2}.`,
+      dow: (d, net, bd, bnet) => `Your worst day is ${d} (${net}). The best is ${bd} (${bnet}).`,
+      fees: (f, n, pct) => `You paid ${f} in fees over ${n} trades: ${pct} of what you lost.`,
+      setup: (s, w, net) => `Your best setup is "${s}": it wins ${w} and adds up to ${net}.`, setupNone: 'No setups in your reviews yet.',
+      dur: (a, b) => `Your winners last ${a} (median) and your losers ${b}.`
+    },
+    qNoData: 'Not enough trades yet.', qType: 'Or type a question', qAsk: 'Ask', qUnknown: 'I cannot answer that one yet. Try one of the questions above.',
+    mnSpent: 'Spent on accounts', mnPaid: 'Paid out', mnNet: 'Net', mnBought: (n) => `${n} accounts`, mnLost: (n) => `${n} lost`, mnPrice: 'Add the price of each account in Settings to see what you spent.',
+    mnBuy: 'I am going to buy another account', buyT: 'Before buying another account', buyP: 'Wait 10 minutes. If you still want it afterwards, go ahead.',
+    buyQ: 'Why do you want to buy it now?', buyStats: (lost, spent) => `This month you lost ${lost} accounts${spent ? ` and spent ${spent}` : ''}.`, buyCancel: 'I will not buy it', buyDone: '10 min have passed', buyGo: 'I still want to buy it',
+    riP: (h) => (h ? `Your ritual starts at ${h}.` : 'Choose your ritual time in Settings.'), riGo: 'Do my ritual', riDone: 'Ritual done. Rest.',
+    riSteps: ['Close the platform', 'Write your day in one line', 'Review one trade, the one that taught you most', 'Turn off the screen and rest'], riT: 'Night ritual', riFinish: 'Done, time to sleep',
+    labP: 'Which rules and ideas have a measured edge with your data.', labOpen: 'Open the Lab',
+    setSessions: 'Your sessions (one per line: 08:30-11:00 NY)', setBlocks: 'Your routine (one per line: 06:30-07:30 Family)', setRitual: 'Night ritual time', setPrice: 'Price of each account ($)', setAvatar: 'Your photo', setAvatarDel: 'Remove photo', setFocus: 'Focus mode: in During you see R instead of $',
+    wzT: ['Your why', 'Your risk', 'Your rules', 'Your sessions'], wzNext: 'Next', wzBack: 'Back', wzDone: 'Start', wzStep: (a, b) => `Step ${a} of ${b}`,
+    wzRulesP: 'Choose the rules you want in your gate. The suggestions come from your trades.',
+    cutT: 'Breakdowns', cutHour: 'By session', cutDow: 'By day', cutDur: 'By duration', cutEmo: 'By emotion', cutSess: { asia: 'Asia', london: 'London', nyam: 'NY morning', nypm: 'NY afternoon' },
+    more: { best: 'Best day', worst: 'Worst day', fees: 'Fees', perDay: 'Trades per day', dur: 'Median duration', streak: 'Losses in a row (max)' },
+    insT: 'What your numbers say',
+    tabWeek: 'This week', tabProg: 'Your progress', prT: 'Your progress · last 8 weeks', prDisc: 'Trades that kept your rules', prPerDay: 'Trades per day', prLetter: 'Your letter of the month',
+    letter: (o) => `This month you made ${o.n} trades over ${o.days} days and finished at ${o.net}. With your rules you would have been at ${o.rules}. ${o.best ? `Your best week was the week of ${o.best}. ` : ''}${o.leak ? `What cost you most: ${o.leak}. ` : ''}${o.rule ? `For next month you set yourself: "${o.rule}". ` : ''}One day at a time.`,
+    estRes: 'How you showed up and how it went', estGood: 'Days you showed up well', estBad: 'Days you were tired or under pressure', estNone: 'Do your check-in before you open to see this.'
   }
 };
