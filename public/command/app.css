@@ -104,3 +104,4 @@ details.more summary{cursor:pointer;color:var(--gold2);font-size:13.5px;min-heig
   .top .wrap{flex-wrap:nowrap}
   .ch select{max-width:96px}
 }
+.ctx .row{padding:5px 0;border-bottom:1px solid var(--line2);gap:10px}.ctx .row:last-child{border-bottom:0}

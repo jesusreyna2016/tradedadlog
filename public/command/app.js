@@ -155,6 +155,9 @@ async function loadPlan() {
   S.intraday = z.status === 'fulfilled' ? z.value : null;
 }
 
+async function loadMacro() {
+  try { const r = await fetch('/api/cc-macro', { cache: 'no-store' }); S.macro = r.ok ? await r.json() : null; } catch { S.macro = null; }
+}
 async function loadNews() {
   try { const r = await fetch('/api/cc-news', { cache: 'no-store' }); S.news = r.ok ? await r.json() : null; } catch { S.news = null; }
 }
@@ -1064,11 +1067,11 @@ async function togglePush() {
 // ================= v3: modos, tarjetas de la demo, progreso =================
 const MODES = ['antes', 'durante', 'despues'];
 const MODE_CARDS = {
-  antes: ['puerta', 'plan', 'estado', 'huella', 'noticias', 'zonas', 'sesgo', 'escenarios', 'rutina', 'reglas', 'movil'],
+  antes: ['puerta', 'plan', 'estado', 'huella', 'noticias', 'contexto', 'zonas', 'sesgo', 'escenarios', 'rutina', 'reglas', 'movil'],
   durante: ['ficha', 'huella', 'vivo', 'tudia', 'guardian', 'zonas', 'sesgo', 'noticias', 'tamano', 'dia', 'puerta'],
   despues: ['cierre', 'tudia', 'revdia', 'racha', 'setups', 'pregunta', 'dinero', 'ritual', 'lab']
 };
-const CARD_ICON = { estado: 'heart-pulse', huella: 'gauge', zonas: 'layers', sesgo: 'compass', escenarios: 'git-branch', rutina: 'calendar-clock', reglas: 'list-checks', movil: 'smartphone', vivo: 'radio', tamano: 'sliders-horizontal', dia: 'sunrise', cierre: 'sunset', revdia: 'search-check', racha: 'flame', setups: 'book-open', pregunta: 'message-circle', dinero: 'piggy-bank', ritual: 'moon-star', lab: 'flask-conical' };
+const CARD_ICON = { contexto: 'scale', estado: 'heart-pulse', huella: 'gauge', zonas: 'layers', sesgo: 'compass', escenarios: 'git-branch', rutina: 'calendar-clock', reglas: 'list-checks', movil: 'smartphone', vivo: 'radio', tamano: 'sliders-horizontal', dia: 'sunrise', cierre: 'sunset', revdia: 'search-check', racha: 'flame', setups: 'book-open', pregunta: 'message-circle', dinero: 'piggy-bank', ritual: 'moon-star', lab: 'flask-conical' };
 const today = () => S.data.today;
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* nada */ } };
@@ -1269,6 +1272,52 @@ function zonasCard() {
     msg = `<p class="small" style="margin:0">${esc(l.zNear(px(d), g.grade || ''))}</p>`;
   }
   return card('zonas', `${staleBox(intraAge(), l.zonesStale)}${zones.length ? `<div class="ladder">${rows.map((r) => r.html).join('')}</div>` : `<p class="mute">${l.zonesNone}</p>`}${msg}`, { tools });
+}
+
+// ---------- contexto del mercado (fuera del grafico) ----------
+// VIX y su curva, dolar, bonos, amplitud y lideres del NQ, de /api/cc-macro (Yahoo y otras fuentes
+// publicas, cache de 10 min, sin creditos de Claude). Es contexto para leer el dia, no una senal.
+const ctxDir = (c, th = 0.15) => (c == null ? 'flat' : c > th ? 'up' : c < -th ? 'down' : 'flat');
+const ctxChg = (c) => (c == null ? '' : `${c > 0 ? '▲' : c < 0 ? '▼' : '·'} ${c > 0 ? '+' : ''}${(+c).toFixed(2)}%`);
+function ctxRead(sym, im, cr) {
+  const l = t().ctx, vix = im.VIX || {}, curve = im.vixCurve && im.vixCurve.state;
+  const dxy = ctxDir((im.DXY || {}).chgPct), y10 = ctxDir((im.US10Y || {}).chgPct, 0.5);
+  const nervous = curve === 'backwardation' || curve === 'short-term-stress' || (vix.chgPct != null && vix.chgPct > 8);
+  const calm = curve === 'contango' && vix.chgPct != null && vix.chgPct <= 0;
+  if (sym === 'GC') return dxy === 'up' && y10 === 'up' ? l.rGcAgainst : dxy === 'down' && y10 === 'down' ? l.rGcWith : l.rGcMixed;
+  if (sym === 'ETH' || sym === 'BTC') { const fg = cr && cr.fearGreed && cr.fearGreed.value; return fg != null ? l.rCrypto(fg, nervous) : nervous ? l.rNervous : l.rMixed; }
+  if (sym === 'CL') return dxy === 'up' ? l.rClDollar : nervous ? l.rNervous : l.rMixed;
+  const narrow = im.breadth && im.breadth.state === 'narrow' && (sym === 'NQ' || sym === 'ES');
+  return (nervous ? l.rNervous : calm ? l.rCalm : l.rMixed) + (narrow ? ' ' + l.rNarrow : '');
+}
+function contextoCard() {
+  const l = t(), c = l.ctx, tools = symSelect(), sym = curSym();
+  if (S.macro === undefined) return card('contexto', '<div class="lw skel sm"></div>', { tools });
+  const im = S.macro && S.macro.intermarket;
+  if (!im || !im.VIX || im.VIX.error) return card('contexto', `<p class="mute">${c.fail}</p>`, { tools });
+  const cr = S.macro.crypto || {};
+  const rows = [];
+  const v = im.VIX;
+  if (v.last != null) rows.push([c.vix, px(v.last), ctxChg(v.chgPct), im.vixCurve ? c.curve[im.vixCurve.state] || '' : '']);
+  const d = im.DXY; if (d && d.last != null) rows.push([c.dxy, px(d.last), ctxChg(d.chgPct), d.brokePrevHigh ? c.brokeHigh : d.brokePrevLow ? c.brokeLow : '']);
+  const y = im.US10Y; if (y && y.last != null) rows.push([c.y10, `${(+y.last).toFixed(2)}%`, ctxChg(y.chgPct), y.brokePrevHigh ? c.brokeHigh : y.brokePrevLow ? c.brokeLow : '']);
+  const z = im.ZT; if (z && z.chgPct != null) rows.push([c.y2, '', ctxChg(z.chgPct), ctxDir(z.chgPct, 0.05) === 'up' ? c.ratesDown : ctxDir(z.chgPct, 0.05) === 'down' ? c.ratesUp : '']);
+  if ((sym === 'NQ' || sym === 'ES' || sym === 'YM') && im.breadth) rows.push([c.breadth, '', '', c.breadthState[im.breadth.state] || '']);
+  if (sym === 'NQ' && im.leaders) rows.push([c.leaders, '', '', c.leadersTxt(im.leaders.up, im.leaders.down)]);
+  if ((sym === 'ETH' || sym === 'BTC') && cr.fearGreed && cr.fearGreed.value != null) rows.push([c.fng, String(cr.fearGreed.value), '', esc(cr.fearGreed.label || '')]);
+  if (sym === 'ETH' && cr.ethBtc && cr.ethBtc.last != null) rows.push(['ETH/BTC', px(cr.ethBtc.last), ctxChg(cr.ethBtc.chg24hPct), '']);
+  const fl = (S.macro.flows || []).find((f) => f.inDays <= 5);
+  const re = (S.macro.reactions || []).slice(-2);
+  const mc = S.plan && S.plan.macroContext, pAge = S.plan && planTime(S.plan) != null ? minsAgo(planTime(S.plan)) : null;
+  // la lectura del plan solo si el plan es de hoy; uno viejo describe otro dia
+  const pn = mc && mc.crossAsset && pAge != null && pAge <= 18 * 60 ? L(mc.crossAsset.notes) : '';
+  return card('contexto', `
+    <p style="margin:0 0 8px">${esc(ctxRead(sym, im, cr))}</p>
+    <div class="ctx">${rows.map(([k, a, b, n]) => `<div class="row"><span>${k}</span><span><b class="num">${a}</b> <span class="small num">${b}</span>${n ? ` <span class="small">${n}</span>` : ''}</span></div>`).join('')}</div>
+    ${fl ? `<p class="small" style="margin:8px 0 0">${c.flow(c.flowType[fl.type] || fl.type, fl.inDays)}</p>` : ''}
+    ${re.length ? `<p class="small" style="margin:6px 0 0">${re.map((r) => c.react(esc(r.title), r.moves && r.moves.NQ && r.moves.NQ.pct15)).join(' ')}</p>` : ''}
+    ${pn ? `<p class="small" style="margin:8px 0 0"><b>${c.planRead}</b> ${esc(pn)}</p>` : ''}
+    <span class="small">${c.note}</span>`, { tools });
 }
 
 // ---------- sesgo ----------
@@ -1526,7 +1575,7 @@ const CARD_FN = {
   puerta: (lead) => gateCard(lead), plan: (lead) => planCard(lead), ficha: (lead) => fichaCard(lead), tudia: () => dayCard(), guardian: () => guardCard(), noticias: () => newsCard(),
   estado: estadoCard, huella: huellaCard, zonas: zonasCard, sesgo: sesgoCard, escenarios: escenariosCard, rutina: rutinaCard, reglas: reglasCard, movil: movilCard,
   vivo: vivoCard, tamano: tamanoCard, dia: diaCard, cierre: cierreCard, revdia: revdiaCard, racha: rachaCard, setups: setupsCard, pregunta: preguntaCard,
-  dinero: dineroCard, ritual: ritualCard, lab: labCard
+  dinero: dineroCard, ritual: ritualCard, lab: labCard, contexto: contextoCard
 };
 function leadOf(mode) {
   if (mode === 'antes') return S.data.day.gate.openAt ? 'plan' : 'puerta';
@@ -1822,13 +1871,13 @@ async function startApp() {
   S.phase = 'app';
   render();
   if (S.data.firstRun || !S.data.settings.onboarded) openWizard();
-  await Promise.allSettled([loadPlan().then(render), loadTrades().then(render), loadNews().then(render)]);
+  await Promise.allSettled([loadPlan().then(render), loadTrades().then(render), loadNews().then(render), loadMacro().then(render)]);
   timers.forEach(clearInterval);
   const visible = () => document.visibilityState === 'visible' && S.phase === 'app';
   timers = [
     setInterval(async () => { if (!visible()) return; try { await loadState(); render(); } catch { /* sigue */ } }, 60e3),
     setInterval(async () => { if (!visible()) return; await loadTrades(); render(); }, 3 * 60e3),
-    setInterval(async () => { if (!visible()) return; await Promise.allSettled([loadPlan(), loadNews()]); render(); }, 10 * 60e3),
+    setInterval(async () => { if (!visible()) return; await Promise.allSettled([loadPlan(), loadNews(), loadMacro()]); render(); }, 10 * 60e3),
     setInterval(() => { if (visible() && S.view === 'inicio') rotateQuote(); }, 30e3),
     // cuentas atras de noticias; al entrar o salir del cierre por noticia se vuelve a pintar el inicio
     setInterval(() => {
