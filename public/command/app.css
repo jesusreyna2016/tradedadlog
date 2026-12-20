@@ -118,3 +118,7 @@ details.more summary{cursor:pointer;color:var(--gold2);font-size:13.5px;min-heig
 /* journal: captura, contexto al entrar */
 .shot img{display:block;max-width:100%;border-radius:10px;border:1px solid var(--line2);margin-top:6px}
 .eclist{margin:0;padding-left:18px;display:grid;gap:3px;font-size:13.5px;color:var(--ink2)}
+.quote.sm{border-top:0;padding-top:2px;font-size:13px}
+.custrow{grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center}
+.custbtns{display:flex;gap:4px;align-items:center}
+.custbtns .btn{padding:4px 8px}

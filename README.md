@@ -15,6 +15,13 @@ Private command center (owner only): landing, home with today's plan, the gate, 
 - API: `netlify/functions/command.mjs` at `/api/command`, owner-checked with `ownerFromToken` (same as `/api/live`). Data in Netlify Blobs store `command`; MFP trades are read-only through `_mfp.mjs` and share its hourly budget.
 - Supabase must allow `https://tradedadlog.com/command/` as a redirect URL (Authentication > URL Configuration).
 - v2: account guardian (MFP risk rooms from the live snapshot), news countdown with the gate closed ±10 min around high-impact USD releases (`/api/cc-news`), trade replay (5m futures bars from the session-analyst-bus, shifted to the perp entry; Lightweight Charts in `public/command/lwc.js`, Apache 2.0), cost of not following your rules and a weekly review, and phone alerts through `/command/sw.js` + `/api/push-subscribe`. Tickets are also copied to the watcher's plans (`live/plans`, id `tdlc:<id>`) so the "no plan" alert knows them.
+- v3 (PRs #44 to #48):
+  - Plan market selector (remembered), market context card from `/api/cc-macro` (VIX and its curve, dollar, 10Y and 2Y, breadth, NQ leaders, crypto fear and greed).
+  - Discipline: the ticket asks for a plan zone and at least 1.5 R, stops at the daily max and flags improvised or against-bias trades (also enforced by the API). The gate stays closed in family blocks and while yesterday's rule-breaking trades are unreviewed. The guardian reads MFP's consistency rule from `account_rules` (kept in the live snapshot). Risk footprint weights recalibrate every Monday and a combined push is sent above 50. Setups are measured on their last 20 trades and pause when they stop working. Plan scenarios A/B are graded on 5m bars (`scen`).
+  - Market: `_pulse.mjs` builds the 5-minute bias (VWAP, 20/50 cloud, day open, PDH/PDL, structure, 4H, daily) and the written day timeline from the TDL Feed rows in Blobs `tos` (`tvbar:<UTC day>:<SYM>`). Market pulse, data health (`live/health.json`) and an in-app Lab summary (`live/lab.json`) come from the trader-os-bus.
+  - Journal: what the indicators showed at entry (`entry`), optional screenshot (`shot`), free-text questions answered from the trades (no AI) and the Coach agreement from the latest review (`coach`).
+  - Home: 9 cards per mode to start, cards can be turned on, moved and widened (saved in settings), quotes per mode rotate every 20 s, and the watcher pushes high-impact news 15 min ahead and the night ritual at its hour.
+  - Calm, supportive wording across the page and the phone alerts, in Spanish and English.
 
 ## Develop
 ```

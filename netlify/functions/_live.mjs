@@ -78,6 +78,12 @@ const M = {
   test: (l) => l === 'en'
     ? { title: 'TDL Command: test alert', body: 'If you can read this, alerts reach your phone.' }
     : { title: 'TDL Command: aviso de prueba', body: 'Si lees esto, los avisos llegan a tu teléfono.' },
+  newsSoon: (l, title, hm, mins) => l === 'en'
+    ? { title: `High-impact news in ${mins} min`, body: `${title} at ${hm}. The gate closes 10 min before and after; a good moment to protect what is open.` }
+    : { title: `Noticia fuerte en ${mins} min`, body: `${title} a las ${hm}. La puerta se cierra 10 min antes y después; buen momento para proteger lo que tengas abierto.` },
+  ritual: (l, hm) => l === 'en'
+    ? { title: 'Time for your night ritual', body: `It is ${hm}. Close the platform, write one line about your day and leave the phone away from the bed.` }
+    : { title: 'Es hora de tu ritual de noche', body: `Son las ${hm}. Cierra la plataforma, escribe una línea de tu día y deja el teléfono lejos de la cama.` },
   windowEnd: (l, open) => l === 'en'
     ? { title: 'Your trading hours are over', body: open ? 'You still have an open trade: manage it with your plan, then close the platform.' : 'Close the platform. Your trades are waiting in the TDL Command journal.' }
     : { title: 'Terminó tu horario de trading', body: open ? 'Todavía tienes un trade abierto: manéjalo con tu plan y luego cierra la plataforma.' : 'Cierra la plataforma. Tus trades te esperan en el journal de TDL Command.' }
@@ -119,7 +125,8 @@ export function slimRules(list) {
 
 export async function notify(msg, tag) {
   const subs = await listSubs();
-  for (const s of subs) await sendTo(s, { ...msg, tag, url: '/#hoy' });
+  // tocar el aviso abre TDL Command
+  for (const s of subs) await sendTo(s, { ...msg, tag, url: '/command/' });
   try { await tosNudge(tag, msg); } catch { /* el evento al bus nunca rompe el aviso */ }
 }
 
@@ -414,6 +421,33 @@ export async function runLive(nowMs = Date.now()) {
     st.lastWeek = { ...w, at: nowMs };
     st.week = { n: 0, net: 0, fees: 0, noPlan: 0, big: 0, revenge: 0, noStop: 0, lost: 0 };
   }
+
+  // avisos del command center que no dependen de MFP: noticia fuerte de USD en 15 min y el ritual de noche
+  try {
+    const cmd = getStore('command');
+    const tdl = await cmd.get('settings', { type: 'json' }).catch(() => null);
+    const tl = tdl ? (tdl.lang === 'en' ? 'en' : 'es') : lang;
+    const news = await getStore('cc').get('news', { type: 'json' }).catch(() => null);
+    st.newsWarned = st.newsWarned || {};
+    const evs = [...((news && news.events) || []), ...((news && news.eventsAhead) || [])]
+      .filter((e) => e && e.impact === 'high' && e.currency === 'USD' && e.ts - nowMs > 0 && e.ts - nowMs <= 16 * 60e3);
+    for (const e of evs) {
+      const k = String(e.title).slice(0, 40) + '@' + e.ts;
+      if (st.newsWarned[k] || Object.keys(st.newsWarned).some((x) => x.endsWith('@' + e.ts))) continue;
+      st.newsWarned[k] = nowMs;
+      if (!st.firstRun) { await notify(M.newsSoon(tl, e.title, chicago(e.ts).hm, Math.max(1, Math.round((e.ts - nowMs) / 60e3))), 'news-' + e.ts); log.push('aviso noticia ' + e.title); }
+    }
+    for (const k of Object.keys(st.newsWarned)) if (nowMs - st.newsWarned[k] > 2 * 86400e3) delete st.newsWarned[k];
+    const rh = tdl && /^([01]\d|2[0-3]):[0-5]\d$/.test(tdl.ritualHour || '') ? tdl.ritualHour : null;
+    if (rh) {
+      const c = chicago(nowMs), due = +rh.slice(0, 2) * 60 + +rh.slice(3);
+      if (c.min >= due && c.min - due < 10 && st.ritualDay !== c.date) {
+        st.ritualDay = c.date;
+        const day = await cmd.get('day:' + c.date, { type: 'json' }).catch(() => null);
+        if (!(day && day.ritualAt)) { await notify(M.ritual(tl, rh), 'ritual-' + c.date); log.push('aviso ritual'); }
+      }
+    }
+  } catch (e) { log.push('avisos tdl: ' + e.message); }
 
   if (mode === 'espera') {
     // sin pedir nada a MFP: solo se guardan las marcas de horario/resumen si cambiaron

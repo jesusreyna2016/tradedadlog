@@ -306,18 +306,17 @@ const isPaused = () => { const p = S.data && S.data.day.pause; return !!(p && p.
 function renderHome() {
   const l = t(), d = S.data, s = d.settings;
   const name = s.name || '';
-  const q = l.quotes[(quoteIdx + new Date().getDate()) % l.quotes.length];
   const mode = curMode();
   const av = s.avatar ? `<div class="avatar" aria-hidden="true" style="background-image:url('${esc(s.avatar)}')"></div>` : `<div class="avatar" aria-hidden="true">${esc((name || 'T').slice(0, 1).toUpperCase())}</div>`;
   $('#v-inicio').innerHTML = `<div class="home">
     <div class="greet">${av}
      <div><h2>${l.hello(chiHour(Date.now()))}${name ? ', ' + esc(name) : ''}</h2>
      <p>${s.why ? `<span class="mute">${l.whyLbl}:</span> ${esc(s.why)}` : `<span class="mute">${l.noWhy}</span>`}</p>
-     <p class="quote">${esc(q)}</p></div></div>
+     ${quoteP(mode, 0)}</div></div>
     ${modeBar()}
     ${S.offline ? `<div class="alarm">${ic('wifi-off')}<span>${l.offline}</span></div>` : ''}
     ${newsBanner()}
-    <div class="grid">${homeCards(mode).map((id, i) => CARD_FN[id](i === 0)).join('')}</div></div>`;
+    <div class="grid">${homeCards(mode).map((id, i) => sized(mode, id, CARD_FN[id](i === 0))).join('')}</div></div>`;
   bindFicha();
 }
 
@@ -335,7 +334,7 @@ function gateCard(isLead) {
   const lock = newsLock();
   const fam = familyNow(), pend = pendingReviews();
   return `<div class="card ${isLead ? 'lead' : ''}"><div class="ch"><h2>${ic('door-open')}${l.gateT}</h2>${isLead ? `<span class="now">${t().nowTag}</span>` : ''}</div>
-    <p class="small" style="margin:0">${l.gateP}</p>
+    <p class="small" style="margin:0">${l.gateP}</p>${quoteP('antes', 3, 'sm')}
     <div class="gate">${items.map(([id, h, sub]) => {
       const subTxt = typeof sub === 'function' ? sub(s) : sub;
       return `<label class="check"><input type="checkbox" data-gate="${id}" ${g.checks.includes(id) ? 'checked' : ''}><span>${h}<small>${esc(subTxt)}</small></span></label>`;
@@ -486,7 +485,7 @@ function fichaCard(isLead) {
   const c = fichaCalc(f);
   const today = S.data.day.fichas || [];
   return `<div class="card ${isLead ? 'lead' : ''}" id="fichaCard"><div class="ch"><h2>${ic('clipboard-check')}${l.fichaT}</h2>${isLead ? `<span class="now">${t().nowTag}</span>` : ''}</div>
-    <p class="small" style="margin:0">${l.fichaP}</p>
+    <p class="small" style="margin:0">${l.fichaP}</p>${quoteP('durante', 2, 'sm')}
     <form class="fform" id="fform" novalidate>
       <label>${l.market}<select name="fam">${fams.map((x) => `<option ${x === f.fam ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
       <label>${l.side}<span class="seg" role="group"><button type="button" data-fside="long" aria-pressed="${f.side === 'long'}">${l.long}</button><button type="button" data-fside="short" aria-pressed="${f.side === 'short'}">${l.short}</button></span></label>
@@ -728,7 +727,7 @@ function renderJournal() {
   $('#v-journal').innerHTML = `<div class="jhead"><h1>${l.jT}</h1>
     <div class="monthnav"><button class="btn ghost iconbtn" data-month="${prevKey}" ${prevKey < minKey ? 'disabled' : ''} aria-label="‹">${ic('chevron-left')}</button><b>${esc(l.month(new Date(Date.UTC(y, m - 1, 15))))}</b><button class="btn ghost iconbtn" data-month="${nextKey}" ${nextKey > nowKey ? 'disabled' : ''} aria-label="›">${ic('chevron-right')}</button>
     <button class="btn ghost iconbtn" data-act="refreshTrades" aria-label="${l.retry}">${ic('refresh-cw')}</button></div></div>
-    <p class="small" style="margin:0">${l.jP} ${S.trades && S.trades.at ? '· ' + l.updated(l.ago(minsAgo(S.trades.at))) : ''}${note ? ' · ' + note : ''}</p>
+    <p class="small" style="margin:0">${l.jP} ${S.trades && S.trades.at ? '· ' + l.updated(l.ago(minsAgo(S.trades.at))) : ''}${note ? ' · ' + note : ''}</p>${quoteP('despues', 4, 'sm')}
     ${S.trades == null ? '<div class="lw skel" style="margin-top:14px"></div>' : `
     <div class="stats4" style="margin-top:14px">
       <div><span>${l.sNet}</span><b class="${cls(net)}">${money(net)}</b></div>
@@ -1069,7 +1068,7 @@ function renderRevision() {
   for (const x of tr) { const e = reviews[x.id] && reviews[x.id].emotion; if (e) { (emo[e] ||= { n: 0, net: 0 }); emo[e].n++; emo[e].net += x.net; } }
   const days = [...Array(7)].map((_, i) => addDays(wk, i)).map((d) => { const a = tr.filter((x) => chiDate(x.closedAt) === d); return { d, n: a.length, net: a.reduce((s, x) => s + x.net, 0) }; });
   const maxDay = Math.max(1, ...days.map((x) => Math.abs(x.net)));
-  $('#v-revision').innerHTML = `<div class="jhead"><h1>${l.revT}</h1>
+  $('#v-revision').innerHTML = `<div class="jhead"><div><h1>${l.revT}</h1>${quoteP('semana', 0, 'sm')}</div>
     <div class="monthnav"><button class="btn ghost iconbtn" data-week="${addDays(wk, -7)}" ${addDays(wk, -7) < minWk ? 'disabled' : ''} aria-label="‹">${ic('chevron-left')}</button><b>${esc(l.revP(dayLabel(wk), dayLabel(end)))}</b><button class="btn ghost iconbtn" data-week="${addDays(wk, 7)}" ${addDays(wk, 7) > nowWk ? 'disabled' : ''} aria-label="›">${ic('chevron-right')}</button></div></div>
     <p class="small" style="margin:0">${l.rulesNote}</p>
     <div class="subtabs" role="tablist"><a href="#revision" role="tab" data-revtab="week" aria-selected="${S.revTab === 'week'}" ${S.revTab === 'week' ? 'aria-current="page"' : ''}>${l.tabWeek}</a><a href="#revision" role="tab" data-revtab="prog" aria-selected="${S.revTab === 'prog'}" ${S.revTab === 'prog' ? 'aria-current="page"' : ''}>${l.tabProg}</a></div>
@@ -1766,7 +1765,7 @@ function cierreCard(lead) {
   const r = tr.length ? rulesOf(tr) : null;
   const broken = r ? r.items.filter((o) => o.breaks.length) : [];
   const pauses = S.data.day.pauses || [];
-  return card('cierre', `<div class="two">
+  return card('cierre', `${quoteP('despues', 1, 'sm')}<div class="two">
      <div><p class="small" style="margin:0">${l.ciPrice} · ${esc(curSym())}</p><p style="margin:4px 0 0">${zi && zi.rangePct != null ? esc(l.dP(Math.round(zi.rangePct), zi.regime || '')) : '—'}</p></div>
      <div><p class="small" style="margin:0">${l.ciYou}</p><p style="margin:4px 0 0">${tr.length ? esc(l.ciYouTxt(tr.length, money(netOf(tr)), winOf(tr))) : l.ciNone}</p></div></div>
     ${r ? `<p class="${broken.length ? 'blocked' : 'small ok'}" style="margin:0">${broken.length ? esc(l.ciBroke(broken.length, money(r.cost, false))) : l.ciClean}</p>` : ''}
@@ -2095,11 +2094,42 @@ function leadOf(mode) {
   if (mode === 'antes') return S.data.day.gate.openAt ? 'plan' : 'puerta';
   return mode === 'durante' ? 'ficha' : 'cierre';
 }
+// 9 tarjetas por modo al empezar; las demas se prenden desde Personalizar. Tres no se quitan:
+// la puerta, la huella de riesgo y el resumen al cierre (donde vive el costo de no seguirte).
+const DEFAULT_ON = {
+  antes: ['puerta', 'plan', 'acuerdo', 'estado', 'huella', 'noticias', 'contexto', 'zonas', 'sesgo'],
+  durante: ['ficha', 'huella', 'vivo', 'tudia', 'guardian', 'zonas', 'sesgo', 'noticias', 'dia'],
+  despues: ['cierre', 'tudia', 'revdia', 'racha', 'setups', 'pregunta', 'dinero', 'ritual', 'lab']
+};
+const FIXED_CARDS = ['puerta', 'huella', 'cierre'];
+// ancho que trae cada tarjeta por si sola (se anota al pintarla)
+const WIDE_SEEN = {};
+const wideDefault = (id) => !!WIDE_SEEN[id];
+const MAX_START = 9;
+function cardOn(mode, id) {
+  const s = S.data.settings, key = mode + ':' + id;
+  if (id === leadOf(mode) || FIXED_CARDS.includes(id)) return true;
+  if ((s.cardsOff || []).includes(key)) return false;
+  return DEFAULT_ON[mode].includes(id) || (s.cardsOn || []).includes(key);
+}
+function cardOrderOf(mode) {
+  const saved = ((S.data.settings.cardOrder || {})[mode] || []).filter((id) => MODE_CARDS[mode].includes(id));
+  return saved.concat(MODE_CARDS[mode].filter((id) => !saved.includes(id)));
+}
 function homeCards(mode) {
-  const off = new Set(S.data.settings.cardsOff || []);
   const lead = leadOf(mode);
-  const ids = MODE_CARDS[mode].filter((id) => id === lead || !off.has(mode + ':' + id));
+  const ids = cardOrderOf(mode).filter((id) => cardOn(mode, id));
   return [lead, ...ids.filter((id) => id !== lead)];
+}
+// el ancho que elegiste para cada tarjeta: se aplica sobre la clase de la tarjeta
+function sized(mode, id, html) {
+  const sz = (S.data.settings.cardSize || {})[mode + ':' + id];
+  return html.replace(/<div class="card([^"]*)"/, (m0, c) => {
+    WIDE_SEEN[id] = /\bw2\b/.test(c);
+    let k = c.replace(/\bw2\b/g, '').replace(/\s+/g, ' ');
+    if (sz === 'w' || (!sz && /\bw2\b/.test(c))) k += ' w2';
+    return `<div data-slot="${id}" class="card${k.trimEnd()}"`;
+  });
 }
 function modeBar() {
   const l = t(), m = curMode(), man = isManual();
@@ -2109,25 +2139,66 @@ function modeBar() {
     <button class="btn ghost sm" data-act="customize" style="margin-left:auto">${ic('sliders-horizontal')}${l.customize}</button></div>`;
 }
 function openCustomize() {
-  const l = t(), m = curMode(), d = $('#drawer'), off = new Set(S.data.settings.cardsOff || []), lead = leadOf(m);
+  const l = t(), m = curMode(), d = $('#drawer'), lead = leadOf(m);
+  const order = cardOrderOf(m), on = order.filter((id) => cardOn(m, id)).length;
+  const sz = S.data.settings.cardSize || {};
+  const icon = (id) => CARD_ICON[id] || (id === 'puerta' ? 'door-open' : id === 'plan' ? 'map' : id === 'ficha' ? 'clipboard-check' : id === 'tudia' ? 'calendar-clock' : id === 'guardian' ? 'shield' : 'newspaper');
   d.querySelector('.in').innerHTML = `<div class="row"><h3 id="drT">${l.custT} · ${l.modes[m]}</h3><button class="btn ghost" data-act="drawerClose" aria-label="${l.close}">${ic('x')}</button></div><p class="small">${l.custP}</p>
-    ${MODE_CARDS[m].map((id) => `<label class="addrow">${ic(CARD_ICON[id] || (id === 'puerta' ? 'door-open' : id === 'plan' ? 'map' : id === 'ficha' ? 'clipboard-check' : id === 'tudia' ? 'calendar-clock' : id === 'guardian' ? 'shield' : 'newspaper'))}<div>${l.cards[id]}</div><input type="checkbox" data-cardtoggle="${m}:${id}" ${!off.has(m + ':' + id) || id === lead ? 'checked' : ''} ${id === lead ? 'disabled' : ''}></label>`).join('')}
-    <div class="sep" style="border-top:1px solid var(--line);margin:12px 0"></div><button class="btn ghost" data-act="wizard">${l.custRedo}</button>`;
+    <p class="small ${on > MAX_START ? 'warn' : ''}" style="margin:0 0 8px">${esc(l.custCount(on, MAX_START))}</p>
+    ${order.map((id, i) => {
+      const fixed = id === lead || FIXED_CARDS.includes(id), k = m + ':' + id;
+      const wide = sz[k] === 'w' || (!sz[k] && wideDefault(id));
+      return `<div class="addrow custrow">${ic(icon(id))}<div>${l.cards[id]}${fixed ? `<br><span class="small">${id === lead ? l.custLead : l.custFixed}</span>` : ''}</div>
+        <span class="custbtns"><button type="button" class="btn ghost sm" data-cardmove="${k}:-1" aria-label="${esc(l.custUp(l.cards[id]))}" ${i === 0 ? 'disabled' : ''}>${ic('chevron-left')}</button><button type="button" class="btn ghost sm" data-cardmove="${k}:1" aria-label="${esc(l.custDown(l.cards[id]))}" ${i === order.length - 1 ? 'disabled' : ''}>${ic('chevron-right')}</button>
+        <button type="button" class="btn ghost sm" data-cardsize="${k}" aria-pressed="${wide}">${wide ? l.custWide : l.custNarrow}</button></span>
+        <input type="checkbox" data-cardtoggle="${k}" aria-label="${esc(l.cards[id])}" ${cardOn(m, id) ? 'checked' : ''} ${fixed ? 'disabled' : ''}></div>`;
+    }).join('')}
+    <div class="sep" style="border-top:1px solid var(--line);margin:12px 0"></div><button class="btn ghost" data-act="custReset">${l.custReset}</button> <button class="btn ghost" data-act="wizard">${l.custRedo}</button>`;
   d.hidden = false;
 }
+async function saveLayout(body) {
+  try { const j = await api('settings', { body }); S.data.settings = j.settings; renderHome(); if (!$('#drawer').hidden) openCustomize(); } catch { toast(t().saveFail); }
+}
 async function toggleCard(key, on) {
-  const cur = new Set(S.data.settings.cardsOff || []);
-  on ? cur.delete(key) : cur.add(key);
-  try { const j = await api('settings', { body: { cardsOff: [...cur] } }); S.data.settings = j.settings; renderHome(); } catch { toast(t().saveFail); }
+  const off = new Set(S.data.settings.cardsOff || []), ons = new Set(S.data.settings.cardsOn || []);
+  if (on) { off.delete(key); ons.add(key); } else { off.add(key); ons.delete(key); }
+  await saveLayout({ cardsOff: [...off], cardsOn: [...ons] });
+}
+async function moveCard(spec) {
+  const [m, id, dir] = spec.split(':');
+  const order = cardOrderOf(m), i = order.indexOf(id), j = i + +dir;
+  if (i < 0 || j < 0 || j >= order.length) return;
+  [order[i], order[j]] = [order[j], order[i]];
+  await saveLayout({ cardOrder: { ...(S.data.settings.cardOrder || {}), [m]: order } });
+}
+async function sizeCard(key) {
+  const sz = { ...(S.data.settings.cardSize || {}) }, id = key.split(':')[1];
+  const wide = sz[key] === 'w' || (!sz[key] && wideDefault(id));
+  sz[key] = wide ? 'n' : 'w';
+  await saveLayout({ cardSize: sz });
+}
+async function resetLayout() {
+  const m = curMode(), keep = (x) => !String(x).startsWith(m + ':');
+  const s = S.data.settings;
+  await saveLayout({ cardsOff: (s.cardsOff || []).filter(keep), cardsOn: (s.cardsOn || []).filter(keep), cardOrder: { ...(s.cardOrder || {}), [m]: [] }, cardSize: Object.fromEntries(Object.entries(s.cardSize || {}).filter(([k]) => keep(k))) });
 }
 
 // ---------- frases que rotan ----------
 let quoteIdx = 0;
+// frases por modo: Antes habla de esperar tu zona, Durante de respirar y respetar el stop, Despues de revisar y cerrar
+function quoteOf(set, off = 0) {
+  const l = t(), q = (l.quotesBy && l.quotesBy[set]) || l.quotes;
+  return q[(quoteIdx + off + new Date().getDate()) % q.length];
+}
+const quoteP = (set, off, cls = '') => `<p class="quote ${cls}" data-qset="${set}" data-qoff="${off}">${esc(quoteOf(set, off))}</p>`;
 function rotateQuote() {
-  const el = $('.greet .quote');
-  if (!el || RM()) return;
-  el.classList.add('fade');
-  setTimeout(() => { quoteIdx++; const q = t().quotes; el.textContent = q[(quoteIdx + new Date().getDate()) % q.length]; el.classList.remove('fade'); }, 900);
+  const els = [...document.querySelectorAll('.quote[data-qset]')];
+  if (!els.length || RM()) return;
+  els.forEach((el) => el.classList.add('fade'));
+  setTimeout(() => {
+    quoteIdx++;
+    els.forEach((el) => { if (el.isConnected) { el.textContent = quoteOf(el.dataset.qset, +el.dataset.qoff || 0); el.classList.remove('fade'); } });
+  }, 900);
 }
 
 // ---------- arranque guiado (4 pasos) ----------
@@ -2302,6 +2373,8 @@ document.addEventListener('click', async (e) => {
   if (d.trade) { S.selTrade = d.trade; renderJournal(); const el = $('#detail'); if (el) el.scrollIntoView({ behavior: RM() ? 'auto' : 'smooth', block: 'start' }); return; }
   if (d.week) { S.week = d.week; renderRevision(); return; }
   if (d.revtab) { e.preventDefault(); S.revTab = d.revtab; renderRevision(); return; }
+  if (d.cardmove) { moveCard(d.cardmove); return; }
+  if (d.cardsize) { sizeCard(d.cardsize); return; }
   if (d.mode) { if (d.mode === 'auto') lsSet('tdlc.mode.' + today(), null); else lsSet('tdlc.mode.' + today(), d.mode); renderHome(); return; }
   if (d.est) { const [k, v] = d.est.split(':'); estDraft = { ...(estDraft || S.data.day.estado || { sleep: 3, mood: 3, stake: 3 }), [k]: +v }; renderHome(); return; }
   if (d.rule) { setRule(d.rule, d.on === '1'); return; }
@@ -2329,6 +2402,7 @@ document.addEventListener('click', async (e) => {
     case 'estSave': try { const v = estDraft || S.data.day.estado || { sleep: 3, mood: 3, stake: 3 }; const j = await api('estado', { body: v }); S.data.day = j.day; estDraft = null; if (S.trades) (S.trades.estados ||= {})[today()] = j.day.estado; toast(t().estSaved); renderHome(); } catch { toast(t().saveFail); } break;
     case 'focusR': try { const j = await api('settings', { body: { focusR: !S.data.settings.focusR } }); S.data.settings = j.settings; renderHome(); } catch { toast(t().saveFail); } break;
     case 'customize': openCustomize(); break;
+    case 'custReset': resetLayout(); break;
     case 'wizard': WZ = null; openWizard(); break;
     case 'wzBack': { const f = $('#wzform'); if (f) wzCollect(f); WZ.step = Math.max(0, WZ.step - 1); openWizard(); break; }
     case 'ritualOpen': openRitual(); break;
@@ -2392,7 +2466,7 @@ async function startApp() {
     setInterval(async () => { if (!visible()) return; try { await loadState(); render(); } catch { /* sigue */ } }, 60e3),
     setInterval(async () => { if (!visible()) return; await loadTrades(); render(); }, 3 * 60e3),
     setInterval(async () => { if (!visible()) return; await Promise.allSettled([loadPlan(), loadNews(), loadMacro()]); render(); }, 10 * 60e3),
-    setInterval(() => { if (visible() && S.view === 'inicio') rotateQuote(); }, 30e3),
+    setInterval(() => { if (visible()) rotateQuote(); }, 20e3),
     setInterval(async () => { if (!visible() || S.view !== 'inicio') return; await loadPulse(curSym(), true); renderHome(); }, 5 * 60e3),
     // cuentas atras de noticias; al entrar o salir del cierre por noticia se vuelve a pintar el inicio
     setInterval(() => {
