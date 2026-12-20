@@ -97,3 +97,11 @@ details.more summary{cursor:pointer;color:var(--gold2);font-size:13.5px;min-heig
 .subtabs a[aria-current=page]{background:var(--panel2);color:var(--ink);box-shadow:inset 0 -2px 0 var(--gold)}
 .subtabs a{color:var(--ink2);text-decoration:none;border-radius:8px}
 .stats4 div span:last-child:not(:first-child){font-size:11.5px}
+/* Telefono: un backdrop-filter en la barra de arriba convierte a la barra en el contenedor de las pestanas
+   fijas, y las pestanas quedaban encima del logo, ES/EN y Ajustes en lugar de abajo de la pantalla. */
+@media(max-width:640px){
+  .top{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(8,11,15,.97)}
+  .top .wrap{flex-wrap:nowrap}
+  .ch select{max-width:96px}
+}
+.ctx .row{padding:5px 0;border-bottom:1px solid var(--line2);gap:10px}.ctx .row:last-child{border-bottom:0}

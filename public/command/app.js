@@ -150,10 +150,14 @@ async function loadPlan() {
   const get = async (u) => { const r = await fetch(u, { cache: 'no-store' }); if (!r.ok) throw new Error('http'); return r.json(); };
   const [p, c, z] = await Promise.allSettled([get('/api/session-plan'), get('/api/session-plan?kind=crypto'), get('/api/intraday-plan')]);
   S.plan = p.status === 'fulfilled' ? p.value : null;
-  S.planCrypto = c.status === 'fulfilled' && c.value && c.value.generatedAt ? c.value : null;
+  // el plan cripto trae builtAt en lugar de generatedAt
+  S.planCrypto = c.status === 'fulfilled' && c.value && (c.value.generatedAt || c.value.builtAt) ? c.value : null;
   S.intraday = z.status === 'fulfilled' ? z.value : null;
 }
 
+async function loadMacro() {
+  try { const r = await fetch('/api/cc-macro', { cache: 'no-store' }); S.macro = r.ok ? await r.json() : null; } catch { S.macro = null; }
+}
 async function loadNews() {
   try { const r = await fetch('/api/cc-news', { cache: 'no-store' }); S.news = r.ok ? await r.json() : null; } catch { S.news = null; }
 }
@@ -346,40 +350,56 @@ function verdictOf(sig) {
   const v = String(sig || '').toUpperCase().replace(/[^A-Z]/g, '');
   return ['GO', 'WAIT', 'NOGO', 'STOP', 'NO'].includes(v) ? v : 'WAIT';
 }
+const planTime = (p) => (p && (p.generatedAt || p.builtAt) ? Date.parse(p.generatedAt || p.builtAt) : null);
 function planCard(isLead) {
-  const l = t(), p = S.plan === undefined ? undefined : curPlan();
-  const head = `<div class="ch"><h2>${ic('map')}${l.planT}</h2>${p && p.session ? `<span class="tag">${esc(l.session[p.session] || p.session)}</span>` : ''}</div>`;
-  if (p === undefined) return `<div class="card w2 ${isLead ? 'lead' : ''}">${head}<div class="lw skel sm"></div></div>`;
-  if (p === null) return `<div class="card w2 ${isLead ? 'lead' : ''}">${head}<p class="mute">${l.planFail}</p></div>`;
-  if (!p.focus && !p.instruments) return `<div class="card w2 ${isLead ? 'lead' : ''}">${head}<p class="mute">${l.planNone}</p></div>`;
-  const planAge = p.generatedAt ? minsAgo(Date.parse(p.generatedAt)) : null;
-  const f = p.focus || {};
-  const sym = f.sym || p.cleanest || '';
-  const ins = (p.instruments && p.instruments[sym]) || {};
-  const sig = verdictOf((ins.verdict && ins.verdict.signal) || f.verdict);
-  const built = p.generatedAt ? l.planBuilt(l.ago(minsAgo(Date.parse(p.generatedAt)))) : '';
+  const l = t(), loading = S.plan === undefined;
+  const sym = loading ? '' : curSym();
+  const p = loading ? undefined : planFor(sym);
+  const head = `<div class="ch"><h2>${ic('map')}${l.planT}</h2>${loading ? '' : planSymSelect(sym)}${p && p.session ? `<span class="tag">${esc(l.session[p.session] || p.session)}</span>` : ''}</div>`;
+  const wrap = (body) => `<div class="card w2 ${isLead ? 'lead' : ''}">${head}${body}</div>`;
+  if (loading) return wrap('<div class="lw skel sm"></div>');
+  if (p === null) return wrap(`<p class="mute">${l.planFail}</p>`);
+  if (!p || (!p.focus && !p.instruments)) return wrap(`<p class="mute">${l.planNone}</p>`);
+  const age = planTime(p) != null ? minsAgo(planTime(p)) : null;
+  const key = ZKEY(sym);
+  const f = p.focus && FAM_OF(String(p.focus.sym || '').toUpperCase()) === sym ? p.focus : null;
+  const ins = (p.instruments && (p.instruments[key] || p.instruments[sym])) || null;
+  const sig = verdictOf((ins && ins.verdict && ins.verdict.signal) || (f && f.verdict));
+  // fuera del mercado foco, la mejor zona del plan para ese mercado
+  const pz = ins && Array.isArray(ins.zones) && ins.zones[0];
+  const rows = [];
+  if (f) {
+    if (f.window) rows.push([l.planWindow, L(f.window)]);
+    if (f.setup) rows.push([l.planSetup, L(f.setup)]);
+    if (f.trigger) rows.push([l.planTrigger, L(f.trigger)]);
+    if (f.invalid) rows.push([l.planInvalid, L(f.invalid)]);
+    if (f.note) rows.push([l.planNote, L(f.note)]);
+  } else {
+    if (ins && ins.verdict && ins.verdict.reason) rows.push([l.planWhy, L(ins.verdict.reason)]);
+    if (pz) {
+      rows.push([l.planZone, `${pz.dir === 'SHORT' ? l.short : l.long} ${px(pz.range && pz.range[0])}–${px(pz.range && pz.range[1])}${pz.risk && pz.risk.rr ? ` · R:R ${pz.risk.rr}` : ''}`]);
+      if (pz.play && pz.play.window) rows.push([l.planWindow, L(pz.play.window)]);
+      if (pz.play && pz.play.trigger) rows.push([l.planTrigger, L(pz.play.trigger)]);
+      if (pz.play && pz.play.structStop) rows.push([l.stop, L(pz.play.structStop)]);
+    }
+    if (ins && ins.invalidation && ins.invalidation.text) rows.push([l.planInvalid, L(ins.invalidation.text)]);
+  }
+  if (p.newsRisk && p.newsRisk.note) rows.push([l.news, L(p.newsRisk.note)]);
   const summary = L(p.summary);
-  const zSym = sym === 'BTC' ? 'BTCUSDT' : sym === 'ETH' ? 'ETHUSDT' : sym;
-  const zi = S.intraday && S.intraday.symbols && S.intraday.symbols[zSym];
+  const zi = S.intraday && S.intraday.symbols && S.intraday.symbols[key];
   const zones = zi && Array.isArray(zi.zones) ? zi.zones.filter((z) => !z.status || /activ|active/i.test(z.status)).sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 3) : null;
-  return `<div class="card w2 ${isLead ? 'lead' : ''}">${head}
+  return wrap(`
     ${p === S.planCrypto ? `<span class="tag">${l.planCrypto}</span>` : ''}
-    ${planAge != null && planAge > 18 * 60 ? `<div class="stalebox">${ic('wifi-off')}<span>${esc(l.planStale(l.ago(planAge)))}</span></div>` : ''}
+    ${age != null && age > 18 * 60 ? `<div class="stalebox">${ic('wifi-off')}<span>${esc(l.planStale(l.ago(age)))}</span></div>` : ''}
     ${p.alarm ? `<div class="alarm">${ic('wifi-off')}<span>${esc(L(p.alarm))}</span></div>` : ''}
-    <div class="verdictrow"><span class="small">${l.planFocus}</span><b style="font:800 22px var(--display)">${esc(sym)}</b><span class="verdict ${sig}">${sig}</span>${ins.verdict && ins.verdict.reason ? '' : ''}</div>
-    <dl class="kv">
-      ${f.window ? `<dt>${l.planWindow}</dt><dd>${esc(L(f.window))}</dd>` : ''}
-      ${f.setup ? `<dt>${l.planSetup}</dt><dd>${esc(L(f.setup))}</dd>` : ''}
-      ${f.trigger ? `<dt>${l.planTrigger}</dt><dd>${esc(L(f.trigger))}</dd>` : ''}
-      ${f.invalid ? `<dt>${l.planInvalid}</dt><dd>${esc(L(f.invalid))}</dd>` : ''}
-      ${f.note ? `<dt>${l.planNote}</dt><dd>${esc(L(f.note))}</dd>` : ''}
-      ${p.newsRisk && p.newsRisk.note ? `<dt>${l.news}</dt><dd>${esc(L(p.newsRisk.note))}</dd>` : ''}
-    </dl>
+    <div class="verdictrow"><span class="small">${f ? l.planFocus : l.sym}</span><b style="font:800 22px var(--display)">${esc(sym)}</b>${f || ins ? `<span class="verdict ${sig}">${sig}</span>` : ''}</div>
+    ${!f && !ins ? `<p class="mute small" style="margin:0">${esc(l.planNoSym(sym))}</p>` : ''}
+    ${rows.length ? `<dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}
     ${zones ? `<div><p class="small" style="margin:0 0 6px">${l.zonesT(esc(sym))}</p>${staleBox(intraAge(), l.zonesStale)}${zones.length ? `<div class="zones">${zones.map((z) => `<div class="zone"><div class="row"><span><span class="tag ${z.side === 'short' ? 'down' : 'up'}">${z.side === 'short' ? l.short : l.long}</span> <b>${px(z.lo)}–${px(z.hi)}</b></span><span class="tag">${l.grade} ${esc(z.grade || '—')}</span></div>
       <span class="small">${l.entry} <b class="num">${px(z.entry)}</b> · ${l.stop} <b class="num">${px(z.stop)}</b> · ${l.target} <b class="num">${px(z.tp1)}</b></span>
       ${z.trigger ? `<span class="small">${esc(L(z.trigger))}</span>` : ''}</div>`).join('')}</div>` : `<p class="mute small">${l.zonesNone}</p>`}</div>` : ''}
     ${Array.isArray(summary) && summary.length ? `<details class="more"><summary>${l.planAll}</summary><ul class="sumlist">${summary.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
-    <span class="small">${built}</span></div>`;
+    <span class="small">${age != null ? l.planBuilt(l.ago(age)) : ''}</span>`);
 }
 
 function dayCard() {
@@ -1047,11 +1067,11 @@ async function togglePush() {
 // ================= v3: modos, tarjetas de la demo, progreso =================
 const MODES = ['antes', 'durante', 'despues'];
 const MODE_CARDS = {
-  antes: ['puerta', 'plan', 'estado', 'huella', 'noticias', 'zonas', 'sesgo', 'escenarios', 'rutina', 'reglas', 'movil'],
+  antes: ['puerta', 'plan', 'estado', 'huella', 'noticias', 'contexto', 'zonas', 'sesgo', 'escenarios', 'rutina', 'reglas', 'movil'],
   durante: ['ficha', 'huella', 'vivo', 'tudia', 'guardian', 'zonas', 'sesgo', 'noticias', 'tamano', 'dia', 'puerta'],
   despues: ['cierre', 'tudia', 'revdia', 'racha', 'setups', 'pregunta', 'dinero', 'ritual', 'lab']
 };
-const CARD_ICON = { estado: 'heart-pulse', huella: 'gauge', zonas: 'layers', sesgo: 'compass', escenarios: 'git-branch', rutina: 'calendar-clock', reglas: 'list-checks', movil: 'smartphone', vivo: 'radio', tamano: 'sliders-horizontal', dia: 'sunrise', cierre: 'sunset', revdia: 'search-check', racha: 'flame', setups: 'book-open', pregunta: 'message-circle', dinero: 'piggy-bank', ritual: 'moon-star', lab: 'flask-conical' };
+const CARD_ICON = { contexto: 'scale', estado: 'heart-pulse', huella: 'gauge', zonas: 'layers', sesgo: 'compass', escenarios: 'git-branch', rutina: 'calendar-clock', reglas: 'list-checks', movil: 'smartphone', vivo: 'radio', tamano: 'sliders-horizontal', dia: 'sunrise', cierre: 'sunset', revdia: 'search-check', racha: 'flame', setups: 'book-open', pregunta: 'message-circle', dinero: 'piggy-bank', ritual: 'moon-star', lab: 'flask-conical' };
 const today = () => S.data.today;
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* nada */ } };
@@ -1133,27 +1153,39 @@ const amt = (n, sign = true) => (S.data.settings.focusR && curMode() === 'durant
 // ---------- simbolo de las tarjetas de mercado ----------
 const ZKEY = (f) => (f === 'BTC' ? 'BTCUSDT' : f === 'ETH' ? 'ETHUSDT' : f);
 const FAM_OF = (k) => (k === 'BTCUSDT' ? 'BTC' : k === 'ETHUSDT' ? 'ETH' : k);
-function curPlan() {
-  // fin de semana o plan de futuros mas viejo: se usa el plan cripto si es mas nuevo
-  const a = S.plan, b = S.planCrypto;
-  if (a && b && b.generatedAt && (!a.generatedAt || Date.parse(b.generatedAt) > Date.parse(a.generatedAt))) return b;
-  return a || b || null;
+const CRYPTO_FAMS = ['ETH', 'BTC'];
+// el plan que cubre ese mercado: cripto para ETH y BTC, el de futuros para lo demas
+function planFor(sym) {
+  if (CRYPTO_FAMS.includes(sym)) return S.planCrypto || null;
+  return S.plan || null;
+}
+function curPlan() { return planFor(curSym()); }
+// mercados que puedes elegir: los del plan de futuros, ETH y BTC, y los que tienen zonas
+function symList() {
+  const out = [];
+  const add = (k) => { const f = FAM_OF(String(k).toUpperCase()); if (f && !out.includes(f)) out.push(f); };
+  Object.keys((S.plan && S.plan.instruments) || {}).forEach(add);
+  if (S.planCrypto) { if (S.planCrypto.focus && S.planCrypto.focus.sym) add(S.planCrypto.focus.sym); Object.keys(S.planCrypto.instruments || {}).forEach(add); }
+  Object.keys((S.intraday && S.intraday.symbols) || {}).forEach(add);
+  return out;
 }
 function curSym() {
-  const keys = Object.keys((S.intraday && S.intraday.symbols) || {}).map(FAM_OF);
+  const keys = symList();
   const saved = lsGet('tdlc.sym');
   if (saved && keys.includes(saved)) return saved;
-  const p = curPlan(), f = p && ((p.focus && p.focus.sym) || p.cleanest);
-  const ff = f ? FAM_OF(String(f).toUpperCase()) : null;
+  // sin eleccion: el foco del plan mas nuevo
+  const plans = [S.plan, S.planCrypto].filter((x) => x && x.focus && x.focus.sym).sort((a, b) => (planTime(b) || 0) - (planTime(a) || 0));
+  const ff = plans[0] ? FAM_OF(String(plans[0].focus.sym).toUpperCase()) : null;
   return ff && keys.includes(ff) ? ff : keys[0] || 'NQ';
+}
+function planSymSelect(sym) {
+  const keys = symList();
+  if (keys.length < 2) return '';
+  return `<select data-sym aria-label="${t().sym}">${keys.map((k) => `<option ${k === sym ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>`;
 }
 const zInfo = () => (S.intraday && S.intraday.symbols && S.intraday.symbols[ZKEY(curSym())]) || null;
 const intraAge = () => (S.intraday && S.intraday.builtAt ? minsAgo(Date.parse(S.intraday.builtAt)) : null);
-function symSelect() {
-  const keys = Object.keys((S.intraday && S.intraday.symbols) || {}).map(FAM_OF);
-  if (keys.length < 2) return '';
-  return `<select data-sym aria-label="${t().sym}">${keys.map((k) => `<option ${k === curSym() ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>`;
-}
+function symSelect() { return planSymSelect(curSym()); }
 function staleBox(min, fn) { return min != null && min > 45 ? `<div class="stalebox">${ic('wifi-off')}<span>${esc(fn(t().ago(min)))}</span></div>` : ''; }
 
 // ---------- tarjeta generica ----------
@@ -1240,6 +1272,52 @@ function zonasCard() {
     msg = `<p class="small" style="margin:0">${esc(l.zNear(px(d), g.grade || ''))}</p>`;
   }
   return card('zonas', `${staleBox(intraAge(), l.zonesStale)}${zones.length ? `<div class="ladder">${rows.map((r) => r.html).join('')}</div>` : `<p class="mute">${l.zonesNone}</p>`}${msg}`, { tools });
+}
+
+// ---------- contexto del mercado (fuera del grafico) ----------
+// VIX y su curva, dolar, bonos, amplitud y lideres del NQ, de /api/cc-macro (Yahoo y otras fuentes
+// publicas, cache de 10 min, sin creditos de Claude). Es contexto para leer el dia, no una senal.
+const ctxDir = (c, th = 0.15) => (c == null ? 'flat' : c > th ? 'up' : c < -th ? 'down' : 'flat');
+const ctxChg = (c) => (c == null ? '' : `${c > 0 ? '▲' : c < 0 ? '▼' : '·'} ${c > 0 ? '+' : ''}${(+c).toFixed(2)}%`);
+function ctxRead(sym, im, cr) {
+  const l = t().ctx, vix = im.VIX || {}, curve = im.vixCurve && im.vixCurve.state;
+  const dxy = ctxDir((im.DXY || {}).chgPct), y10 = ctxDir((im.US10Y || {}).chgPct, 0.5);
+  const nervous = curve === 'backwardation' || curve === 'short-term-stress' || (vix.chgPct != null && vix.chgPct > 8);
+  const calm = curve === 'contango' && vix.chgPct != null && vix.chgPct <= 0;
+  if (sym === 'GC') return dxy === 'up' && y10 === 'up' ? l.rGcAgainst : dxy === 'down' && y10 === 'down' ? l.rGcWith : l.rGcMixed;
+  if (sym === 'ETH' || sym === 'BTC') { const fg = cr && cr.fearGreed && cr.fearGreed.value; return fg != null ? l.rCrypto(fg, nervous) : nervous ? l.rNervous : l.rMixed; }
+  if (sym === 'CL') return dxy === 'up' ? l.rClDollar : nervous ? l.rNervous : l.rMixed;
+  const narrow = im.breadth && im.breadth.state === 'narrow' && (sym === 'NQ' || sym === 'ES');
+  return (nervous ? l.rNervous : calm ? l.rCalm : l.rMixed) + (narrow ? ' ' + l.rNarrow : '');
+}
+function contextoCard() {
+  const l = t(), c = l.ctx, tools = symSelect(), sym = curSym();
+  if (S.macro === undefined) return card('contexto', '<div class="lw skel sm"></div>', { tools });
+  const im = S.macro && S.macro.intermarket;
+  if (!im || !im.VIX || im.VIX.error) return card('contexto', `<p class="mute">${c.fail}</p>`, { tools });
+  const cr = S.macro.crypto || {};
+  const rows = [];
+  const v = im.VIX;
+  if (v.last != null) rows.push([c.vix, px(v.last), ctxChg(v.chgPct), im.vixCurve ? c.curve[im.vixCurve.state] || '' : '']);
+  const d = im.DXY; if (d && d.last != null) rows.push([c.dxy, px(d.last), ctxChg(d.chgPct), d.brokePrevHigh ? c.brokeHigh : d.brokePrevLow ? c.brokeLow : '']);
+  const y = im.US10Y; if (y && y.last != null) rows.push([c.y10, `${(+y.last).toFixed(2)}%`, ctxChg(y.chgPct), y.brokePrevHigh ? c.brokeHigh : y.brokePrevLow ? c.brokeLow : '']);
+  const z = im.ZT; if (z && z.chgPct != null) rows.push([c.y2, '', ctxChg(z.chgPct), ctxDir(z.chgPct, 0.05) === 'up' ? c.ratesDown : ctxDir(z.chgPct, 0.05) === 'down' ? c.ratesUp : '']);
+  if ((sym === 'NQ' || sym === 'ES' || sym === 'YM') && im.breadth) rows.push([c.breadth, '', '', c.breadthState[im.breadth.state] || '']);
+  if (sym === 'NQ' && im.leaders) rows.push([c.leaders, '', '', c.leadersTxt(im.leaders.up, im.leaders.down)]);
+  if ((sym === 'ETH' || sym === 'BTC') && cr.fearGreed && cr.fearGreed.value != null) rows.push([c.fng, String(cr.fearGreed.value), '', esc(cr.fearGreed.label || '')]);
+  if (sym === 'ETH' && cr.ethBtc && cr.ethBtc.last != null) rows.push(['ETH/BTC', px(cr.ethBtc.last), ctxChg(cr.ethBtc.chg24hPct), '']);
+  const fl = (S.macro.flows || []).find((f) => f.inDays <= 5);
+  const re = (S.macro.reactions || []).slice(-2);
+  const mc = S.plan && S.plan.macroContext, pAge = S.plan && planTime(S.plan) != null ? minsAgo(planTime(S.plan)) : null;
+  // la lectura del plan solo si el plan es de hoy; uno viejo describe otro dia
+  const pn = mc && mc.crossAsset && pAge != null && pAge <= 18 * 60 ? L(mc.crossAsset.notes) : '';
+  return card('contexto', `
+    <p style="margin:0 0 8px">${esc(ctxRead(sym, im, cr))}</p>
+    <div class="ctx">${rows.map(([k, a, b, n]) => `<div class="row"><span>${k}</span><span><b class="num">${a}</b> <span class="small num">${b}</span>${n ? ` <span class="small">${n}</span>` : ''}</span></div>`).join('')}</div>
+    ${fl ? `<p class="small" style="margin:8px 0 0">${c.flow(c.flowType[fl.type] || fl.type, fl.inDays)}</p>` : ''}
+    ${re.length ? `<p class="small" style="margin:6px 0 0">${re.map((r) => c.react(esc(r.title), r.moves && r.moves.NQ && r.moves.NQ.pct15)).join(' ')}</p>` : ''}
+    ${pn ? `<p class="small" style="margin:8px 0 0"><b>${c.planRead}</b> ${esc(pn)}</p>` : ''}
+    <span class="small">${c.note}</span>`, { tools });
 }
 
 // ---------- sesgo ----------
@@ -1497,7 +1575,7 @@ const CARD_FN = {
   puerta: (lead) => gateCard(lead), plan: (lead) => planCard(lead), ficha: (lead) => fichaCard(lead), tudia: () => dayCard(), guardian: () => guardCard(), noticias: () => newsCard(),
   estado: estadoCard, huella: huellaCard, zonas: zonasCard, sesgo: sesgoCard, escenarios: escenariosCard, rutina: rutinaCard, reglas: reglasCard, movil: movilCard,
   vivo: vivoCard, tamano: tamanoCard, dia: diaCard, cierre: cierreCard, revdia: revdiaCard, racha: rachaCard, setups: setupsCard, pregunta: preguntaCard,
-  dinero: dineroCard, ritual: ritualCard, lab: labCard
+  dinero: dineroCard, ritual: ritualCard, lab: labCard, contexto: contextoCard
 };
 function leadOf(mode) {
   if (mode === 'antes') return S.data.day.gate.openAt ? 'plan' : 'puerta';
@@ -1793,13 +1871,13 @@ async function startApp() {
   S.phase = 'app';
   render();
   if (S.data.firstRun || !S.data.settings.onboarded) openWizard();
-  await Promise.allSettled([loadPlan().then(render), loadTrades().then(render), loadNews().then(render)]);
+  await Promise.allSettled([loadPlan().then(render), loadTrades().then(render), loadNews().then(render), loadMacro().then(render)]);
   timers.forEach(clearInterval);
   const visible = () => document.visibilityState === 'visible' && S.phase === 'app';
   timers = [
     setInterval(async () => { if (!visible()) return; try { await loadState(); render(); } catch { /* sigue */ } }, 60e3),
     setInterval(async () => { if (!visible()) return; await loadTrades(); render(); }, 3 * 60e3),
-    setInterval(async () => { if (!visible()) return; await Promise.allSettled([loadPlan(), loadNews()]); render(); }, 10 * 60e3),
+    setInterval(async () => { if (!visible()) return; await Promise.allSettled([loadPlan(), loadNews(), loadMacro()]); render(); }, 10 * 60e3),
     setInterval(() => { if (visible() && S.view === 'inicio') rotateQuote(); }, 30e3),
     // cuentas atras de noticias; al entrar o salir del cierre por noticia se vuelve a pintar el inicio
     setInterval(() => {
