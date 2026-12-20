@@ -26,7 +26,8 @@ const S = {
   view: 'inicio',
   data: null,            // { today, settings, firstRun, day, reviews, accounts }
   trades: null,          // { trades, fichas, at, note }
-  plan: undefined, intraday: undefined,
+  plan: undefined, intraday: undefined, news: undefined,
+  week: null,            // lunes 'YYYY-MM-DD' de la revision
   month: null,           // 'YYYY-MM' del journal
   selDay: null, selTrade: null,
   ficha: { fam: 'NQ', side: 'long', entry: '', stop: '', target: '', riskUsd: '', setup: '' },
@@ -152,6 +153,21 @@ async function loadPlan() {
   S.intraday = z.status === 'fulfilled' ? z.value : null;
 }
 
+async function loadNews() {
+  try { const r = await fetch('/api/cc-news', { cache: 'no-store' }); S.news = r.ok ? await r.json() : null; } catch { S.news = null; }
+}
+// Noticias fuertes de USD (las mismas que cierran la puerta en el servidor)
+const bigNews = () => ((S.news && S.news.events) || []).filter((e) => e.impact === 'high' && e.currency === 'USD');
+function newsLock(now = Date.now()) {
+  const e = bigNews().filter((x) => Math.abs(x.ts - now) <= 10 * 60e3).sort((a, b) => a.ts - b.ts)[0];
+  return e ? { title: e.title, ts: e.ts, until: e.ts + 10 * 60e3 } : null;
+}
+const cdText = (ms) => {
+  const s = Math.max(0, Math.round(Math.abs(ms) / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return h ? `${h} h ${m} min` : m >= 10 ? `${m} min` : `${m}:${String(x).padStart(2, '0')}`;
+};
+
 // ---------- idioma ----------
 function setLang(l, persist = true) {
   S.lang = l === 'en' ? 'en' : 'es';
@@ -178,26 +194,27 @@ function render() {
   $('#settingsBtn').hidden = pub;
   renderNav();
   if (S.phase === 'loading') {
-    $('#v-inicio').hidden = false; $('#v-journal').hidden = true;
+    $('#v-inicio').hidden = false; $('#v-journal').hidden = true; $('#v-revision').hidden = true;
     $('#v-inicio').innerHTML = `<div class="state"><div class="orb" aria-hidden="true"></div><p>${t().loading}</p></div>`;
     return;
   }
   if (S.phase === 'denied') {
-    $('#v-inicio').hidden = false; $('#v-journal').hidden = true;
+    $('#v-inicio').hidden = false; $('#v-journal').hidden = true; $('#v-revision').hidden = true;
     $('#v-inicio').innerHTML = `<div class="state">${ic('shield')}<h2>${t().denied}</h2><p>${t().deniedP}</p><button class="btn gold" data-act="signout">${ic('log-out')}${t().signOut}</button></div>`;
     return;
   }
   $('#v-inicio').hidden = S.view !== 'inicio';
   $('#v-journal').hidden = S.view !== 'journal';
-  if (S.view === 'inicio') renderHome(); else renderJournal();
+  $('#v-revision').hidden = S.view !== 'revision';
+  if (S.view === 'inicio') renderHome(); else if (S.view === 'journal') renderJournal(); else renderRevision();
   renderPause();
 }
 function renderNav() {
   const n = $('#views');
   if (S.phase !== 'app') { n.innerHTML = ''; return; }
   n.setAttribute('aria-label', 'TDL Command');
-  n.innerHTML = [['inicio', 'house'], ['journal', 'notebook-pen']].map(([v, i]) =>
-    `<a href="#${v}" ${S.view === v ? 'aria-current="page"' : ''}>${ic(i)}${t().views[v]}</a>`).join('');
+  n.innerHTML = [['inicio', 'house', t().views.inicio], ['journal', 'notebook-pen', t().views.journal], ['revision', 'search-check', t().viewsRev]].map(([v, i, label]) =>
+    `<a href="#${v}" ${S.view === v ? 'aria-current="page"' : ''}>${ic(i)}${label}</a>`).join('');
 }
 
 // ---------- landing ----------
@@ -285,7 +302,8 @@ function renderHome() {
      <p>${s.why ? `<span class="mute">${l.whyLbl}:</span> ${esc(s.why)}` : `<span class="mute">${l.noWhy}</span>`}</p>
      <p class="quote">${esc(q)}</p></div></div>
     ${S.offline ? `<div class="alarm">${ic('wifi-off')}<span>${l.offline}</span></div>` : ''}
-    <div class="grid">${lead}${planCard()}${dayCard()}${gateOpen ? gateCard(false) : fichaCard(false)}</div></div>`;
+    ${newsBanner()}
+    <div class="grid">${lead}${planCard()}${dayCard()}${guardCard()}${newsCard()}${gateOpen ? gateCard(false) : fichaCard(false)}</div></div>`;
   bindFicha();
 }
 
@@ -299,6 +317,7 @@ function gateCard(isLead) {
   }
   const done = g.checks.length;
   const paused = isPaused();
+  const lock = newsLock();
   return `<div class="card ${isLead ? 'lead' : ''}"><div class="ch"><h2>${ic('door-open')}${l.gateT}</h2>${isLead ? `<span class="now">${t().nowTag}</span>` : ''}</div>
     <p class="small" style="margin:0">${l.gateP}</p>
     <div class="gate">${GATE_IDS.map((id) => {
@@ -308,7 +327,8 @@ function gateCard(isLead) {
     }).join('')}</div>
     <div class="prog" aria-hidden="true"><i style="width:${(done / GATE_IDS.length) * 100}%"></i></div>
     ${paused ? `<p class="blocked">${l.gatePaused}</p>` : ''}
-    <div class="gatefoot"><button class="btn gold" data-act="gateOpen" ${done < GATE_IDS.length || paused ? 'disabled' : ''}>${ic('door-open')}${done < GATE_IDS.length ? l.gateNeed(GATE_IDS.length - done) : l.gateOpen}</button>
+    ${lock ? `<p class="blocked">${ic('newspaper')} ${esc(l.newsLockP(lock.title, chiHM(lock.until)))}</p>` : ''}
+    <div class="gatefoot"><button class="btn gold" data-act="gateOpen" ${done < GATE_IDS.length || paused || lock ? 'disabled' : ''}>${ic('door-open')}${done < GATE_IDS.length ? l.gateNeed(GATE_IDS.length - done) : l.gateOpen}</button>
      <button class="btn ghost" data-act="breathe">${ic('heart-pulse')}${l.breathe}</button></div></div>`;
 }
 
@@ -369,6 +389,7 @@ function dayCard() {
      <div><span>${l.dayLeft}</span><b>${money(Math.max(0, s.dayLossUsd - lossUsed), false)}</b></div></div>
     <div class="prog" aria-hidden="true"><i style="width:${Math.min(100, (lossUsed / s.dayLossUsd) * 100)}%;background:linear-gradient(90deg,var(--warn),var(--down))"></i></div>
     ${tr.length ? `<p class="small" style="margin:0">${sinFicha ? l.noFicha(sinFicha) + ' · ' : ''}${pauses.length ? l.pausesToday(pauses.length, early) : ''}</p>` : `<p class="small" style="margin:0">${l.noTradesToday}</p>`}
+    ${tr.length ? (() => { const r = rulesOf(tr); return `<p class="small" style="margin:0">${l.rulesToday(`<b class="num ${cls(r.rulesNet)}">${money(r.rulesNet)}</b>`, r.cost > 0 ? `<b class="num down">${money(r.cost, false)}</b>` : '')}</p>`; })() : ''}
     ${msg}`}
     <div class="gatefoot"><button class="btn sm" data-act="pause">${ic('pause')}${l.takePause}</button></div>
     <span class="small">${S.trades && S.trades.at ? l.updated(l.ago(minsAgo(S.trades.at))) : ''}${note ? ' · ' + note : ''}</span></div>`;
@@ -453,7 +474,9 @@ async function gateSet(open) {
   try {
     const j = await api('gate', { body: { checks: S.data.day.gate.checks, open } });
     S.data.day = j.day;
-  } catch (e) { toast(t().saveFail); }
+  } catch (e) {
+    if (e.code === 'news') { await loadNews(); toast(t().newsRule); } else toast(t().saveFail);
+  }
   render();
 }
 
@@ -611,6 +634,7 @@ function renderJournal() {
     </div>
     <div class="card" style="margin-top:18px" id="detail">${sel ? detailHTML(sel, fichas, reviews) : `<div class="ch"><h2>${ic('notebook-pen')}${l.detailT}</h2></div><p class="mute">${l.pickTrade}</p>`}</div>`}`;
   bindReview(sel);
+  if (sel) mountReplay(sel, matchFicha(sel, fichas));
 }
 function tradeRow(x, fichas, reviews) {
   const l = t();
@@ -644,7 +668,10 @@ function detailHTML(x, fichas, reviews) {
       <div><span class="small">${l.kept}</span><div class="yn" style="margin-top:6px"><button type="button" data-kept="yes" aria-pressed="${r.kept === true}">${l.yes}</button><button type="button" data-kept="no" aria-pressed="${r.kept === false}">${l.no}</button></div></div>
       <label>${l.oneLine}<textarea name="note" maxlength="500">${esc(r.note || '')}</textarea></label>
       <div class="gatefoot"><button type="submit" class="btn gold">${ic('circle-check')}${l.saveReview}</button></div>
-    </form></div>`;
+    </form></div>
+   <div style="margin-top:14px"><div class="row"><span class="small">${l.replayT}</span><button type="button" class="btn sm" data-act="replay" disabled>${ic('play')}${l.replay}</button></div>
+    <div class="lw" id="replay" style="margin-top:8px"><span class="lg">${l.replayLoading}</span></div>
+    <p class="note" style="margin:6px 0 0">${l.replayNote}</p></div>`;
 }
 const draft = { emotion: '', kept: null };
 function bindReview(sel) {
@@ -687,10 +714,16 @@ function openSettings(first = false) {
       <p class="err" id="serr" hidden></p>
       <button type="submit" class="btn gold">${l.saveSet}</button>
       <div class="sep"></div>
+      <div class="field"><b style="color:var(--ink)">${ic('bell-ring')} ${l.pushT}</b><p class="small" style="margin:0">${l.pushP}</p>
+        <p class="small" id="pushState" style="margin:0"></p>
+        <button type="button" class="btn" data-act="pushToggle" id="pushBtn" disabled>${l.pushOn}</button>
+        <p class="note" style="margin:0">${l.pushIos}</p></div>
+      <div class="sep"></div>
       <button type="button" class="btn ghost" data-act="signout">${ic('log-out')}${l.signOut}</button>
     </form>`;
   d.hidden = false;
   d.querySelector('input').focus();
+  paintPush();
   $('#sform').addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -705,6 +738,285 @@ function openSettings(first = false) {
       render();
     } catch { const er = $('#serr'); er.hidden = false; er.textContent = t().saveFail; }
   });
+}
+
+// ---------- guardian de cuentas ----------
+function guardCard() {
+  const l = t(), s = S.data.settings;
+  const accts = (S.data.accounts || []).filter((a) => a.status === 'active');
+  const read = S.data.accountsAt ? l.guardRead(l.ago(minsAgo(S.data.accountsAt))) : '';
+  const tone = (room) => (room == null ? '' : room < s.riskUsd ? 'down' : room < 2 * s.riskUsd ? 'warn' : 'up');
+  const row = (label, room) => room == null ? '' : `<div class="row"><span class="small">${label}</span><span><b class="num ${tone(room)}">${money(room, false)}</b> <span class="small">${l.guardTrades(Math.floor(room / s.riskUsd))}</span></span></div>`;
+  return `<div class="card"><div class="ch"><h2>${ic('shield')}${l.guardT}</h2></div>
+    ${accts.length ? accts.map((a) => {
+      const r = a.risk || {};
+      const open = a.open || [];
+      const pnl = a.balance != null && a.startingBalance ? a.balance - a.startingBalance : null;
+      return `<div class="zone"><div class="row"><b>${esc(String(a.name || '').replace(/ Challenge$/, ''))} · ${esc(a.number || '')}</b><span class="tag">${a.stage === 'funded' ? l.funded : l.evaluation}</span></div>
+        ${pnl != null ? `<div class="row"><span class="small">${money(a.balance, false)}</span><b class="num ${cls(pnl)}">${money(pnl)}</b></div>` : ''}
+        ${row(l.guardDay, r.daily_loss_room)}${row(l.guardMax, r.max_drawdown_room)}
+        ${a.inactivity && a.inactivity.daysLeft != null && a.inactivity.daysLeft <= 5 ? `<span class="small warn">${l.guardInact(a.inactivity.daysLeft)}</span>` : ''}
+        ${open.length ? `<span class="small">${l.guardOpen(open.length)}: ${open.map((p) => `${esc(p.fam)} ${p.side === 'short' ? l.short : l.long}${p.stop ? '' : ` <b class="down">${l.guardNoStop}</b>`}`).join(', ')}</span>` : ''}</div>`;
+    }).join('') : `<p class="mute">${l.guardNone}</p>`}
+    <span class="small">${read}</span></div>`;
+}
+
+// ---------- noticias ----------
+function newsBanner() {
+  const lock = newsLock();
+  if (!lock || !S.data.day.gate.openAt) return '';
+  return `<div class="alarm">${ic('newspaper')}<span>${esc(t().newsLockOpen(lock.title, chiHM(lock.until)))}</span></div>`;
+}
+function newsCard() {
+  const l = t(), now = Date.now();
+  const head = `<div class="ch"><h2>${ic('newspaper')}${l.newsT}</h2></div>`;
+  if (S.news === undefined) return `<div class="card">${head}<div class="lw skel sm"></div></div>`;
+  if (S.news === null) return `<div class="card">${head}<p class="mute">${l.newsFail}</p></div>`;
+  const list = ((S.news.events || []).filter((e) => e.currency === 'USD' && e.ts > now - 30 * 60e3 && e.ts < now + 24 * 3600e3)).slice(0, 6);
+  const lock = newsLock();
+  return `<div class="card ${lock ? 'hot' : ''}">${head}
+    ${list.length ? `<ul class="list">${list.map((e) => `<li><span><b class="num">${chiHM(e.ts)}</b> ${esc(e.title)} <span class="tag ${e.impact === 'high' ? 'warn' : ''}">${e.impact === 'high' ? l.high : l.medium}</span></span><span class="small num" data-cd="${e.ts}">${e.ts > now ? l.newsIn(cdText(e.ts - now)) : l.newsAgo(cdText(now - e.ts))}</span></li>`).join('')}</ul>` : `<p class="mute">${l.newsNone}</p>`}
+    <span class="small">${l.newsRule}</span></div>`;
+}
+
+// ---------- reglas y costo de no seguirte ----------
+// Cada trade se mide contra tus reglas de hoy. Ficha y puerta solo cuentan desde que usas TDL Command.
+function rulesOf(trades) {
+  const s = S.data.settings, fichas = allFichas();
+  const gates = (S.trades && S.trades.gates) || {};
+  if (S.data.day.gate.openAt && !gates[S.data.today]) gates[S.data.today] = S.data.day.gate.openAt;
+  const since = s.since || Infinity;
+  const all = ((S.trades && S.trades.trades) || []);
+  const out = [];
+  for (const tr of trades) {
+    if (!tr.openedAt) { out.push({ tr, breaks: [] }); continue; }
+    const day = chiDate(tr.openedAt);
+    const dayAll = all.filter((x) => x.openedAt && chiDate(x.openedAt) === day);
+    const before = dayAll.filter((x) => x.closedAt && x.closedAt <= tr.openedAt && x.id !== tr.id);
+    const lastLoss = Math.max(0, ...before.filter((x) => x.net < 0).map((x) => x.closedAt));
+    const idx = dayAll.filter((x) => x.openedAt < tr.openedAt || (x.openedAt === tr.openedAt && x.id < tr.id)).length;
+    const realized = before.reduce((a, x) => a + x.net, 0);
+    const breaks = [];
+    if (tr.openedAt >= since) {
+      if (!matchFicha(tr, fichas)) breaks.push('ficha');
+      if (!gates[day] || tr.openedAt < gates[day]) breaks.push('gate');
+    }
+    if (lastLoss && tr.openedAt - lastLoss < s.pauseMin * 60e3) breaks.push('revenge');
+    if (idx >= s.maxTrades) breaks.push('over');
+    if (realized <= -s.dayLossUsd) breaks.push('limit');
+    out.push({ tr, breaks });
+  }
+  const real = trades.reduce((a, x) => a + x.net, 0);
+  const brokenNet = out.filter((o) => o.breaks.length).reduce((a, o) => a + o.tr.net, 0);
+  const leaks = {};
+  for (const o of out) for (const b of o.breaks) { (leaks[b] ||= { n: 0, net: 0 }); leaks[b].n++; leaks[b].net += o.tr.net; }
+  return { items: out, real, rulesNet: real - brokenNet, cost: -brokenNet, leaks };
+}
+
+// ---------- revision semanal ----------
+const mondayOf = (d) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7)); return x.toISOString().slice(0, 10); };
+const addDays = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+function renderRevision() {
+  const l = t();
+  const nowWk = mondayOf(S.data.today);
+  if (!S.week) S.week = nowWk;
+  const wk = S.week, end = addDays(wk, 6);
+  const minWk = mondayOf(chiDate(Date.now() - 61 * 86400e3));
+  const all = (S.trades && S.trades.trades) || [];
+  const tr = all.filter((x) => x.closedAt && chiDate(x.closedAt) >= wk && chiDate(x.closedAt) <= end).sort((a, b) => a.closedAt - b.closedAt);
+  const r = S.trades ? rulesOf(tr) : null;
+  const reviews = S.data.reviews || {};
+  const fichas = allFichas();
+  const W = tr.filter((x) => x.net > 0);
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) + '%' : '—');
+  const refl = (S.data.weeks || {})[wk] || {};
+  // emociones de lo revisado
+  const emo = {};
+  for (const x of tr) { const e = reviews[x.id] && reviews[x.id].emotion; if (e) { (emo[e] ||= { n: 0, net: 0 }); emo[e].n++; emo[e].net += x.net; } }
+  const days = [...Array(7)].map((_, i) => addDays(wk, i)).map((d) => { const a = tr.filter((x) => chiDate(x.closedAt) === d); return { d, n: a.length, net: a.reduce((s, x) => s + x.net, 0) }; });
+  const maxDay = Math.max(1, ...days.map((x) => Math.abs(x.net)));
+  $('#v-revision').innerHTML = `<div class="jhead"><h1>${l.revT}</h1>
+    <div class="monthnav"><button class="btn ghost iconbtn" data-week="${addDays(wk, -7)}" ${addDays(wk, -7) < minWk ? 'disabled' : ''} aria-label="‹">${ic('chevron-left')}</button><b>${esc(l.revP(dayLabel(wk), dayLabel(end)))}</b><button class="btn ghost iconbtn" data-week="${addDays(wk, 7)}" ${addDays(wk, 7) > nowWk ? 'disabled' : ''} aria-label="›">${ic('chevron-right')}</button></div></div>
+    <p class="small" style="margin:0">${l.rulesNote}</p>
+    ${!r ? '<div class="lw skel" style="margin-top:14px"></div>' : `
+    <div class="stats4" style="margin-top:14px">
+      <div><span>${l.revReal}</span><b class="${cls(r.real)}">${money(r.real)}</b></div>
+      <div><span>${l.revRules}</span><b class="${cls(r.rulesNet)}">${money(r.rulesNet)}</b></div>
+      <div><span>${l.revCost}</span><b class="${r.cost > 0 ? 'down' : ''}">${money(Math.max(0, r.cost), false)}</b></div>
+      <div><span>${l.sTrades}</span><b>${tr.length}</b></div>
+      <div><span>${l.sWin}</span><b>${pct(W.length, tr.length)}</b></div>
+      <div><span>${l.sFicha}</span><b>${pct(tr.filter((x) => matchFicha(x, fichas)).length, tr.length)}</b></div>
+      <div><span>${l.sReview}</span><b>${pct(tr.filter((x) => reviews[x.id]).length, tr.length)}</b></div>
+    </div>
+    <div class="jgrid">
+      <div class="card"><div class="ch"><h2>${ic('chart-line')}${l.revCurve}</h2></div>
+        ${tr.length ? `<div class="lw sm" id="curve"></div><p class="small" style="margin:0"><span style="color:var(--gold2)">━</span> ${l.revRules} · <span style="color:var(--ink2)">━</span> ${l.revReal}</p>` : `<p class="mute">${l.noData}</p>`}</div>
+      <div class="card"><div class="ch"><h2>${ic('scale')}${l.revLeaks}</h2></div>
+        ${Object.keys(r.leaks).length ? `<ul class="list">${Object.entries(r.leaks).sort((a, b) => a[1].net - b[1].net).map(([k, v]) => `<li><span>${esc(l.leaks[k])} <span class="tag">${v.n}</span></span><b class="num ${cls(v.net)}">${money(v.net)}</b></li>`).join('')}</ul>` : `<p class="mute">${l.revLeakNone}</p>`}</div>
+      <div class="card"><div class="ch"><h2>${ic('calendar-clock')}${l.revDays}</h2></div>
+        <div class="bars">${days.map((x) => `<div class="br"><span>${esc(dayLabel(x.d))} <span class="small">${x.n || ''}</span></span><div class="tr"><i style="width:${(Math.abs(x.net) / maxDay) * 100}%;background:var(--${x.net >= 0 ? 'up' : 'down'})"></i></div><span class="v ${cls(x.net)}">${x.n ? money(x.net) : '—'}</span></div>`).join('')}</div></div>
+      <div class="card"><div class="ch"><h2>${ic('smile')}${l.revEmo}</h2></div>
+        ${Object.keys(emo).length ? `<ul class="list">${Object.entries(emo).map(([k, v]) => `<li><span>${ic(EMO_ICON[k])} ${l.emotions[k]} <span class="tag">${v.n}</span></span><b class="num ${cls(v.net)}">${money(v.net)}</b></li>`).join('')}</ul>` : `<p class="mute">${l.revEmoNone}</p>`}</div>
+    </div>`}
+    <div class="card" style="margin-top:18px"><div class="ch"><h2>${ic('notebook-pen')}${l.revWrite}</h2></div>
+      <form class="fform" id="wform" style="grid-template-columns:minmax(0,1fr)" novalidate>
+        <label>${l.revGood}<textarea name="good" maxlength="500">${esc(refl.good || '')}</textarea></label>
+        <label>${l.revChange}<textarea name="change" maxlength="500">${esc(refl.change || '')}</textarea></label>
+        <label>${l.revRule}<input type="text" name="rule" maxlength="200" value="${esc(refl.rule || '')}"></label>
+        <div class="gatefoot"><button type="button" class="btn gold" data-act="weekSave">${ic('circle-check')}${l.revSave}</button></div>
+      </form></div>`;
+  if (r && tr.length) mountCurve(r);
+}
+async function saveWeek() {
+  const fd = new FormData($('#wform'));
+  try {
+    const j = await api('week', { body: { week: S.week, good: fd.get('good'), change: fd.get('change'), rule: fd.get('rule') } });
+    S.data.weeks = { ...(S.data.weeks || {}), [S.week]: j.week };
+    toast(t().revSaved);
+  } catch { toast(t().saveFail); }
+}
+
+// ---------- graficos (Lightweight Charts de TradingView, archivo propio lwc.js) ----------
+let lwcP = null;
+function loadLWC() {
+  if (window.LightweightCharts) return Promise.resolve(window.LightweightCharts);
+  if (!lwcP) lwcP = new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = '/command/lwc.js'; sc.onload = () => res(window.LightweightCharts); sc.onerror = rej; document.head.appendChild(sc); });
+  return lwcP;
+}
+function chartOpts(el) {
+  const tf = (sec) => chiHM(sec * 1000);
+  return {
+    width: el.clientWidth || 600, height: el.clientHeight || 280,
+    layout: { background: { type: 'solid', color: 'transparent' }, textColor: '#8a929f', fontFamily: 'JetBrains Mono, monospace', fontSize: 11 },
+    grid: { vertLines: { color: 'rgba(255,255,255,.04)' }, horzLines: { color: 'rgba(255,255,255,.05)' } },
+    rightPriceScale: { borderColor: 'rgba(255,255,255,.1)' },
+    timeScale: { borderColor: 'rgba(255,255,255,.1)', timeVisible: true, secondsVisible: false, tickMarkFormatter: tf },
+    localization: { timeFormatter: tf },
+    crosshair: { mode: 0 }
+  };
+}
+function autoWidth(chart, el) {
+  if (!window.ResizeObserver) return;
+  const ro = new ResizeObserver(() => { if (!el.isConnected) { ro.disconnect(); return; } chart.applyOptions({ width: el.clientWidth }); });
+  ro.observe(el);
+}
+async function mountCurve(r) {
+  const el = $('#curve');
+  if (!el) return;
+  let LW;
+  try { LW = await loadLWC(); } catch { el.classList.add('fail'); return; }
+  if (!el.isConnected) return;
+  const chart = LW.createChart(el, chartOpts(el));
+  autoWidth(chart, el);
+  const real = chart.addLineSeries({ color: '#c9c3b6', lineWidth: 2, priceLineVisible: false });
+  const rules = chart.addLineSeries({ color: '#e6b964', lineWidth: 2, priceLineVisible: false });
+  let a = 0, b = 0, last = 0;
+  const A = [], B = [];
+  for (const o of r.items) {
+    let tm = Math.floor(o.tr.closedAt / 1000);
+    if (tm <= last) tm = last + 1;
+    last = tm;
+    a += o.tr.net; if (!o.breaks.length) b += o.tr.net;
+    A.push({ time: tm, value: +a.toFixed(2) }); B.push({ time: tm, value: +b.toFixed(2) });
+  }
+  real.setData(A); rules.setData(B);
+  chart.timeScale().fitContent();
+}
+
+let RP = null;   // replay en curso { chart, series, bars, n, timer }
+async function mountReplay(tr, ficha) {
+  const el = $('#replay');
+  if (!el || !tr.openedAt) return;
+  clearInterval(RP && RP.timer); RP = null;
+  const from = tr.openedAt - 45 * 60e3, to = (tr.closedAt || tr.openedAt) + 30 * 60e3;
+  let data, LW;
+  try { [data, LW] = await Promise.all([api('bars', { query: `&fam=${encodeURIComponent(tr.fam)}&from=${from}&to=${Math.min(to, from + 2 * 86400e3 - 1)}` }), loadLWC()]); }
+  catch { el.innerHTML = `<span class="lg">${t().replayNone}</span>`; return; }
+  if (!el.isConnected || S.selTrade !== tr.id) return;
+  const rows = data.bars || [];
+  if (!rows.length) { el.innerHTML = `<span class="lg">${t().replayNone}</span>`; return; }
+  // los perps de MFP no valen lo mismo que el futuro: se mueve todo por la diferencia en la vela de entrada
+  const at = rows.filter((x) => x[0] * 1000 <= tr.openedAt).pop() || rows[0];
+  const off = tr.entry ? tr.entry - at[4] : 0;
+  const bars = rows.map((x) => ({ time: x[0], open: x[1] + off, high: x[2] + off, low: x[3] + off, close: x[4] + off }));
+  el.innerHTML = '';
+  const chart = LW.createChart(el, chartOpts(el));
+  autoWidth(chart, el);
+  const series = chart.addCandlestickSeries({ upColor: '#5fb88a', downColor: '#d97a70', borderVisible: false, wickUpColor: '#5fb88a', wickDownColor: '#d97a70', priceLineVisible: false });
+  series.setData(bars);
+  const l = t();
+  const line = (price, color, title) => price != null && series.createPriceLine({ price, color, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title });
+  line(tr.entry, '#c9c3b6', l.entry);
+  if (ficha) { line(ficha.stop, '#d97a70', l.stop); line(ficha.target, '#5fb88a', l.target); }
+  const barAt = (ms) => { const b = bars.filter((x) => x.time * 1000 <= ms).pop(); return b ? b.time : bars[0].time; };
+  const long = tr.side !== 'short';
+  const marks = [{ time: barAt(tr.openedAt), position: long ? 'belowBar' : 'aboveBar', color: '#e6b964', shape: long ? 'arrowUp' : 'arrowDown', text: l.entry }];
+  if (tr.closedAt) marks.push({ time: barAt(tr.closedAt), position: long ? 'aboveBar' : 'belowBar', color: tr.net >= 0 ? '#5fb88a' : '#d97a70', shape: 'circle', text: money(tr.net) });
+  marks.sort((a, b) => a.time - b.time);
+  series.setMarkers(marks);
+  chart.timeScale().fitContent();
+  RP = { chart, series, bars, marks, timer: null };
+  const btn = $('[data-act=replay]'); if (btn) btn.disabled = false;
+}
+function playReplay() {
+  if (!RP) return;
+  clearInterval(RP.timer);
+  let n = Math.min(10, RP.bars.length);
+  RP.series.setMarkers([]);
+  RP.series.setData(RP.bars.slice(0, n));
+  RP.chart.timeScale().fitContent();
+  RP.timer = setInterval(() => {
+    n++;
+    if (n > RP.bars.length || !$('#replay')) { clearInterval(RP.timer); return; }
+    RP.series.update(RP.bars[n - 1]);
+    const t0 = RP.bars[n - 1].time;
+    RP.series.setMarkers(RP.marks.filter((m) => m.time <= t0));
+  }, RM() ? 40 : 220);
+}
+
+// ---------- avisos al telefono ----------
+const pushOK = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+async function pushSub() {
+  if (!pushOK()) return null;
+  const reg = await navigator.serviceWorker.getRegistration('/command/');
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+async function paintPush(msg) {
+  const st = $('#pushState'), btn = $('#pushBtn');
+  if (!st || !btn) return;
+  const l = t();
+  if (!pushOK()) { st.textContent = l.pushNo; btn.disabled = true; return; }
+  let sub = null;
+  try { sub = await pushSub(); } catch { sub = null; }
+  btn.disabled = false;
+  btn.dataset.on = sub ? '1' : '';
+  btn.textContent = sub ? l.pushOff : l.pushOn;
+  st.textContent = msg || (sub ? l.pushIsOnShort : Notification.permission === 'denied' ? l.pushDenied : '');
+}
+const b64 = (s) => { const p = '='.repeat((4 - (s.length % 4)) % 4); const r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...r].map((c) => c.charCodeAt(0))); };
+async function togglePush() {
+  const l = t(), btn = $('#pushBtn');
+  if (btn) btn.disabled = true;
+  try {
+    const tk = await token();
+    if (btn && btn.dataset.on) {
+      const sub = await pushSub();
+      if (sub) {
+        await fetch('/api/push-subscribe', { method: 'DELETE', headers: { authorization: 'Bearer ' + tk, 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => {});
+        await sub.unsubscribe();
+      }
+      return paintPush();
+    }
+    const reg = await navigator.serviceWorker.register('/command/sw.js', { scope: '/command/' });
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') return paintPush(perm === 'denied' ? l.pushDenied : '');
+    const { publicKey } = await (await fetch('/api/push-subscribe')).json();
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(publicKey) });
+    const r = await fetch('/api/push-subscribe?test=1', { method: 'POST', headers: { authorization: 'Bearer ' + tk, 'content-type': 'application/json' }, body: JSON.stringify({ subscription: sub.toJSON(), prefs: { lang: S.lang } }) });
+    if (!r.ok) throw new Error('subscribe');
+    return paintPush(l.pushIsOn);
+  } catch { paintPush(l.pushFail); }
 }
 
 // ---------- utilidades de UI ----------
@@ -722,7 +1034,7 @@ function closeAll() {
 function route() {
   const h = location.hash.replace('#', '');
   if (S.phase === 'landing') return;
-  S.view = h === 'journal' ? 'journal' : 'inicio';
+  S.view = ['journal', 'revision'].includes(h) ? h : 'inicio';
   render();
   window.scrollTo({ top: 0, behavior: RM() ? 'auto' : 'smooth' });
 }
@@ -738,6 +1050,7 @@ document.addEventListener('click', async (e) => {
   if (d.fdel) { try { const j = await api('ficha-del', { body: { id: d.fdel } }); S.data.day = j.day; if (S.trades) S.trades.fichas = (S.trades.fichas || []).filter((f) => f.id !== d.fdel); render(); } catch { toast(t().saveFail); } return; }
   if (d.day) { S.selDay = d.day; S.selTrade = null; renderJournal(); return; }
   if (d.trade) { S.selTrade = d.trade; renderJournal(); const el = $('#detail'); if (el) el.scrollIntoView({ behavior: RM() ? 'auto' : 'smooth', block: 'start' }); return; }
+  if (d.week) { S.week = d.week; renderRevision(); return; }
   if (d.month) { S.month = d.month; S.selDay = null; S.selTrade = null; renderJournal(); return; }
   switch (d.act) {
     case 'login': loginErr = ''; openLogin(1); break;
@@ -755,6 +1068,9 @@ document.addEventListener('click', async (e) => {
     case 'pauseEarly': endPause('early'); break;
     case 'pauseBack': endPause('done'); break;
     case 'pauseDay': endPause('day'); break;
+    case 'replay': playReplay(); break;
+    case 'pushToggle': togglePush(); break;
+    case 'weekSave': saveWeek(); break;
     case 'refreshTrades': S.trades = null; renderJournal(); await loadTrades(); render(); break;
     default: break;
   }
@@ -773,10 +1089,11 @@ addEventListener('hashchange', route);
 
 // ---------- arranque ----------
 let timers = [];
+let lastLock = false;
 async function startApp() {
   S.phase = 'loading';
   const h = location.hash.replace('#', '');
-  S.view = h === 'journal' ? 'journal' : 'inicio';
+  S.view = ['journal', 'revision'].includes(h) ? h : 'inicio';
   render();
   try { await loadState(); } catch (e) {
     if (e.message === 'denied' || e.message === 'no-session') return;
@@ -787,13 +1104,20 @@ async function startApp() {
   S.phase = 'app';
   render();
   if (S.data.firstRun) openSettings(true);
-  await Promise.allSettled([loadPlan().then(render), loadTrades().then(render)]);
+  await Promise.allSettled([loadPlan().then(render), loadTrades().then(render), loadNews().then(render)]);
   timers.forEach(clearInterval);
   const visible = () => document.visibilityState === 'visible' && S.phase === 'app';
   timers = [
     setInterval(async () => { if (!visible()) return; try { await loadState(); render(); } catch { /* sigue */ } }, 60e3),
     setInterval(async () => { if (!visible()) return; await loadTrades(); render(); }, 3 * 60e3),
-    setInterval(async () => { if (!visible()) return; await loadPlan(); render(); }, 10 * 60e3)
+    setInterval(async () => { if (!visible()) return; await Promise.allSettled([loadPlan(), loadNews()]); render(); }, 10 * 60e3),
+    // cuentas atras de noticias; al entrar o salir del cierre por noticia se vuelve a pintar el inicio
+    setInterval(() => {
+      if (!visible()) return;
+      document.querySelectorAll('[data-cd]').forEach((el) => { const ts = +el.dataset.cd; el.textContent = ts > Date.now() ? t().newsIn(cdText(ts - Date.now())) : t().newsAgo(cdText(Date.now() - ts)); });
+      const locked = !!newsLock();
+      if (locked !== lastLock) { lastLock = locked; if (S.view === 'inicio') renderHome(); }
+    }, 1000)
   ];
 }
 

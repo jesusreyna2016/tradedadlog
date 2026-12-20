@@ -14,6 +14,7 @@ Private command center (owner only): landing, home with today's plan, the gate, 
 - Page: `public/command/` (vanilla JS, no build step). Sign-in is a Supabase email link (same project as the Trading Journal, `create_user: false`).
 - API: `netlify/functions/command.mjs` at `/api/command`, owner-checked with `ownerFromToken` (same as `/api/live`). Data in Netlify Blobs store `command`; MFP trades are read-only through `_mfp.mjs` and share its hourly budget.
 - Supabase must allow `https://tradedadlog.com/command/` as a redirect URL (Authentication > URL Configuration).
+- v2: account guardian (MFP risk rooms from the live snapshot), news countdown with the gate closed ±10 min around high-impact USD releases (`/api/cc-news`), trade replay (5m futures bars from the session-analyst-bus, shifted to the perp entry; Lightweight Charts in `public/command/lwc.js`, Apache 2.0), cost of not following your rules and a weekly review, and phone alerts through `/command/sw.js` + `/api/push-subscribe`. Tickets are also copied to the watcher's plans (`live/plans`, id `tdlc:<id>`) so the "no plan" alert knows them.
 
 ## Develop
 ```
