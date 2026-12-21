@@ -1545,11 +1545,11 @@ function zonasCard() {
   if (!zi) return card('zonas', `<p class="mute">${l.zonesNone}</p>`, { tools });
   const atr = +zi.atr5 || 0, price = +zi.price || null;
   const zones = (zi.zones || []).filter((z) => z.status !== 'invalidada' && z.status !== 'funciono').slice().sort((a, b) => b.hi - a.hi);
-  const rows = zones.map((z) => ({ px: (z.lo + z.hi) / 2, html: `<div class="lv zone"><span class="px">${px(z.hi)}<br>${px(z.lo)}</span><span class="b">${z.side === 'short' ? l.short : l.long} · ${l.grade} ${esc(z.grade || '—')} · ${l.stop} ${px(z.stop)} · ${l.target} ${px(z.tp1)}</span></div>` }));
+  const rows = zones.map((z) => ({ px: (z.lo + z.hi) / 2, html: `<div class="lv lz"><span class="px">${px(z.hi)}<br>${px(z.lo)}</span><span class="b">${z.side === 'short' ? l.short : l.long} · ${l.grade} ${esc(z.grade || '—')} · ${l.stop} ${px(z.stop)} · ${l.target} ${px(z.tp1)}</span></div>` }));
   let inside = null;
   if (price != null) {
     inside = zones.find((z) => price >= z.lo - atr * 0.15 && price <= z.hi + atr * 0.15) || null;
-    rows.push({ px: price, html: `<div class="lv now"><span class="px">${px(price)}</span><span class="b">${l.zNow}${inside ? '' : ` · ${l.zNml}`}</span></div>` });
+    rows.push({ px: price, html: `<div class="lv ln"><span class="px">${px(price)}</span><span class="b">${l.zNow}${inside ? '' : ` · ${l.zNml}`}</span></div>` });
   }
   rows.sort((a, b) => b.px - a.px);
   let msg = '';
