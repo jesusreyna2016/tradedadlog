@@ -33,7 +33,18 @@ const S = {
   ficha: { fam: 'NQ', side: 'long', entry: '', stop: '', target: '', riskUsd: '', setup: '' },
   offline: false
 };
-const t = () => T[S.lang];
+// textos del idioma; los que tienen variantes (vary) cambian de frase cada dia
+let tCache = { k: '', v: null };
+const t = () => {
+  const d = (S.data && S.data.today) || new Date().toISOString().slice(0, 10);
+  const k = S.lang + ':' + d;
+  if (tCache.k !== k) {
+    const base = T[S.lang], n = Math.floor(Date.parse(d + 'T12:00:00Z') / 86400e3), pick = {};
+    Object.entries(base.vary || {}).forEach(([kk, arr], i) => { pick[kk] = arr[(n + i) % arr.length]; });
+    tCache = { k, v: { ...base, ...pick } };
+  }
+  return tCache.v;
+};
 const L = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? (x[S.lang] ?? x.es ?? x.en ?? '') : (x ?? ''));
 
 // ---------- fechas (hora de Chicago) ----------
@@ -439,7 +450,7 @@ function dayCard() {
   let msg = '';
   if (net <= -s.dayLossUsd) msg = `<p class="blocked">${l.lossHit}</p>`;
   else if (tr.length >= s.maxTrades) msg = `<p class="blocked">${l.maxHit}</p>`;
-  return `<div class="card"><div class="ch"><h2>${ic('calendar-clock')}${l.todayT}</h2></div>
+  return `<div class="card"><div class="ch"><h2>${ic('calendar')}${l.todayT}</h2></div>
     ${S.trades == null ? '<div class="lw skel sm"></div>' : `
     <div class="kpis3"><div><span>${l.trades}</span><b>${tr.length}<span class="mute" style="font-size:14px">/${s.maxTrades}</span></b></div>
      <div><span>${l.net}</span><b class="${cls(net)}">${amt(net)}</b></div>
@@ -1056,7 +1067,7 @@ function newsCard() {
   return `<div class="card ${lock ? 'hot' : ''}">${head}
     ${nx ? `<div class="row"><span><span class="small">${X.nwNext}</span><br><b>${chiHM(nx.ts)} · ${esc(nx.title)}</b></span><span class="tag ${lock ? 'down' : 'warn'}">USD · ${l.high}</span></div>
       <div class="big num ${lock ? 'down' : ''}" style="font-size:38px" data-cdbig="${nx.ts}">${nx.ts > now ? mmss(nx.ts - now) : X.nwOut}</div>
-      <p class="${lock ? 'blocked' : 'small'}" style="margin:0">${lock ? X.nwLock : X.nwRule}</p>` : `<p class="small" style="margin:0">${X.nwNone}</p>`}
+      <p class="${lock ? 'blocked' : 'small'}" style="margin:0">${lock ? X.nwLock : X.nwRule}</p>${lock ? `<p class="small" style="margin:0">${X.nwWhile}</p>` : ''}` : `<p class="small" style="margin:0">${X.nwNone}</p>`}
     ${list.length ? `<ul class="list">${list.map((e) => `<li><span><b class="num">${chiHM(e.ts)}</b> ${esc(e.title)} <span class="tag ${e.impact === 'high' ? 'warn' : ''}">${e.impact === 'high' ? l.high : l.medium}</span></span><span class="small num" data-cd="${e.ts}">${e.ts > now ? l.newsIn(cdText(e.ts - now)) : l.newsAgo(cdText(now - e.ts))}</span></li>`).join('')}</ul>` : `<p class="mute">${l.newsNone}</p>`}
     <span class="small">${l.newsRule}</span></div>`;
 }
@@ -1173,7 +1184,7 @@ function chartOpts(el) {
   const tf = (sec) => chiHM(sec * 1000);
   return {
     width: el.clientWidth || 600, height: el.clientHeight || 280,
-    layout: { background: { type: 'solid', color: 'transparent' }, textColor: '#8a929f', fontFamily: 'JetBrains Mono, monospace', fontSize: 11 },
+    layout: { background: { type: 'solid', color: 'transparent' }, textColor: '#a3aab5', fontFamily: 'JetBrains Mono, monospace', fontSize: (el.clientWidth || 600) < 420 ? 12 : 11 },
     grid: { vertLines: { color: 'rgba(255,255,255,.04)' }, horzLines: { color: 'rgba(255,255,255,.05)' } },
     rightPriceScale: { borderColor: 'rgba(255,255,255,.1)' },
     timeScale: { borderColor: 'rgba(255,255,255,.1)', timeVisible: true, secondsVisible: false, tickMarkFormatter: tf },
@@ -1310,7 +1321,7 @@ const MODE_CARDS = {
   durante: ['ficha', 'huella', 'vivo', 'tudia', 'guardian', 'zonas', 'sesgo', 'alerta', 'senales', 'lectura', 'noticias', 'tamano', 'dia', 'cuentas', 'puerta'],
   despues: ['cierre', 'costo', 'tudia', 'revdia', 'racha', 'setups', 'pregunta', 'dinero', 'ritual', 'lab', 'salud', 'escenarios', 'reglas', 'dia', 'movil']
 };
-const CARD_ICON = { acuerdo: 'list-checks', contexto: 'scale', pulso: 'chart-line', salud: 'heart-pulse', estado: 'heart-pulse', huella: 'gauge', zonas: 'layers', sesgo: 'compass', escenarios: 'git-branch', rutina: 'calendar-clock', reglas: 'list-checks', movil: 'smartphone', vivo: 'radio', tamano: 'sliders-horizontal', dia: 'sunrise', cierre: 'sunset', revdia: 'search-check', racha: 'flame', setups: 'book-open', pregunta: 'message-circle', dinero: 'piggy-bank', ritual: 'moon-star', lab: 'flask-conical', costo: 'scale', alerta: 'bell-ring', cuentas: 'wallet', lectura: 'radar', senales: 'activity' };
+const CARD_ICON = { acuerdo: 'notebook-pen', contexto: 'globe', pulso: 'chart-line', salud: 'signal', estado: 'heart-pulse', huella: 'gauge', zonas: 'layers', sesgo: 'compass', escenarios: 'git-branch', rutina: 'calendar-clock', reglas: 'list-checks', movil: 'smartphone', vivo: 'radio', tamano: 'sliders-horizontal', dia: 'clock', cierre: 'sunset', revdia: 'search-check', racha: 'flame', setups: 'book-open', pregunta: 'message-circle', dinero: 'piggy-bank', ritual: 'moon-star', lab: 'flask-conical', costo: 'coins', alerta: 'target', cuentas: 'wallet', lectura: 'radar', senales: 'activity' };
 const today = () => S.data.today;
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* nada */ } };
@@ -1533,6 +1544,7 @@ function huellaCard(lead) {
   const prof = huellaProfile(h.f.map((q) => q[0]));
   const top = h.f.slice().sort((a, b) => b[1] - a[1])[0];
   return card('huella', `<p class="small" style="margin:0">${l.hP}</p>${gaugeSVG(h.score)}<p style="margin:0;text-align:center;font-weight:700" class="${toneH(h.score)}">${word}</p>
+    <p class="small" style="margin:0;text-align:center">${esc(l.x.hWhy[h.score >= 70 ? 'high' : h.score >= 40 ? 'mid' : 'low'])}</p>
     ${prof || top ? `<p class="small" style="margin:0;text-align:center">${prof ? esc(l.x.hWin(prof.w, prof.n)) : ''}${top ? ' ' + esc(l.x.hTop(String(l.hF[top[0]] || '').toLowerCase())) : ''}</p>` : ''}
     ${h.f.length ? `<ul class="list">${h.f.map(([k, w]) => `<li><span>${esc(l.hF[k])}${hw.ev[k] ? `<br><span class="small">${esc(l.hFev(hw.ev[k].win, hw.ev[k].n, hw.base))}</span>` : ''}</span><b class="num">+${w}</b></li>`).join('')}</ul>` : `<p class="mute small" style="margin:0">${l.hNone}</p>`}${ev}
     <span class="small">${hw.n >= 20 ? l.hCal(hw.n) : l.hCalWait}</span>`, { lead, cls: h.score >= 70 ? 'hot' : '' });
@@ -1545,22 +1557,27 @@ function zonasCard() {
   if (!zi) return card('zonas', `<p class="mute">${l.zonesNone}</p>`, { tools });
   const atr = +zi.atr5 || 0, price = +zi.price || null;
   const zones = (zi.zones || []).filter((z) => z.status !== 'invalidada' && z.status !== 'funciono').slice().sort((a, b) => b.hi - a.hi);
-  const rows = zones.map((z) => ({ px: (z.lo + z.hi) / 2, html: `<div class="lv zone"><span class="px">${px(z.hi)}<br>${px(z.lo)}</span><span class="b">${z.side === 'short' ? l.short : l.long} · ${l.grade} ${esc(z.grade || '—')} · ${l.stop} ${px(z.stop)} · ${l.target} ${px(z.tp1)}</span></div>` }));
+  const rows = zones.map((z) => ({ px: (z.lo + z.hi) / 2, html: `<div class="lv lz"><span class="px">${px(z.hi)}<br>${px(z.lo)}</span><span class="b">${z.side === 'short' ? l.short : l.long} · ${l.grade} ${esc(z.grade || '—')} · ${l.stop} ${px(z.stop)} · ${l.target} ${px(z.tp1)}</span></div>` }));
   let inside = null;
   if (price != null) {
     inside = zones.find((z) => price >= z.lo - atr * 0.15 && price <= z.hi + atr * 0.15) || null;
-    rows.push({ px: price, html: `<div class="lv now"><span class="px">${px(price)}</span><span class="b">${l.zNow}${inside ? '' : ` · ${l.zNml}`}</span></div>` });
+    rows.push({ px: price, html: `<div class="lv ln"><span class="px">${px(price)}</span><span class="b">${l.zNow}${inside ? '' : ` · ${l.zNml}`}</span></div>` });
   }
   rows.sort((a, b) => b.px - a.px);
   let msg = '';
   if (price == null) msg = `<p class="mute small" style="margin:0">${l.zNoPrice}</p>`;
   else if (inside) {
-    msg = `<p class="blocked" style="margin:0">${esc(l.zIn(inside.grade || '', inside.side === 'short' ? l.short : l.long))}</p>`;
+    const b = biasOf(curSym()), sh = inside.side === 'short';
+    const fav = b ? (b === 'SHORT') === sh : null;
+    const rr = inside.entry != null && inside.stop != null && inside.tp1 != null && inside.entry !== inside.stop ? (Math.abs(inside.tp1 - inside.entry) / Math.abs(inside.entry - inside.stop)).toFixed(1) : '';
+    msg = `<div class="blocked" style="margin:0;display:flex;flex-direction:column;gap:6px"><b>${esc(l.x.zInWhat(inside.grade || '', (sh ? l.short : l.long).toLowerCase(), fav))}</b>
+      ${inside.entry != null ? `<span class="small num">${esc(l.x.zInPlan(px(inside.entry), px(inside.stop), px(inside.tp1), rr))}</span>` : ''}
+      <ol class="steps0" style="margin:0;padding-left:18px">${l.x.zInSteps.map((q) => `<li class="small">${esc(q)}</li>`).join('')}</ol></div>`;
     zoneHitCheck(curSym(), zi);
   } else if (zones.length) {
     const d = Math.min(...zones.map((z) => Math.min(Math.abs(price - z.lo), Math.abs(price - z.hi))));
     const g = zones.find((z) => Math.min(Math.abs(price - z.lo), Math.abs(price - z.hi)) === d);
-    msg = `<p class="small" style="margin:0">${esc(l.zNear(px(d), g.grade || ''))}</p>`;
+    msg = `<p class="small" style="margin:0">${esc(d <= Math.max(2 * atr, 1e-9) ? l.x.zNearClose(px(d), g.grade || '') : l.x.zNearFar(px(d), g.grade || ''))}</p>`;
   }
   return card('zonas', `${staleBox(intraAge(), l.zonesStale)}${zones.length ? `<div class="ladder">${rows.map((r) => r.html).join('')}</div>` : `<p class="mute">${l.zonesNone}</p>`}${msg}`, { tools });
 }
@@ -1649,6 +1666,7 @@ function sesgoCard() {
       <div class="strip" role="img" aria-label="${esc(l.bStrip)}">${(pb.strip || []).map((x) => `<i class="${x.dir === 'LONG' ? 'su' : x.dir === 'SHORT' ? 'sd' : 'sn'}" title="${chiHM(x.t)} · ${x.score > 0 ? '+' : ''}${x.score}"></i>`).join('')}</div>
       <p class="small" style="margin:0">${l.bStrip}</p>
       <div class="votes">${votes.map(([k, v]) => `<span class="${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${esc(l.bVote[k] || k)} ${v > 0 ? '▲' : v < 0 ? '▼' : '·'}</span>`).join('')}</div>
+      <p class="small" style="margin:0">${esc(l.x.bExplain(Math.abs(pb.score), dir))}</p>
       <span class="small">${l.bEvery5}</span>`, { tools });
   }
   const zi = zInfo();
@@ -2415,7 +2433,7 @@ function costoCard() {
     <div class="row small"><span><i class="lgd gold"></i>${x.coLegR}</span><span><i class="lgd up"></i>${x.coLegG}</span></div>
     <div class="kpi costkpi"><span>${x.coCost}</span><b class="num ${r.cost > 0 ? 'down' : 'up'}">${money(Math.max(0, r.cost), false)}</b></div>
     ${broken.length ? `<ul class="list">${broken.map((o) => `<li><span><span class="num mute">${chiHM(o.tr.openedAt)}</span> ${esc(o.tr.fam)} ${o.tr.side === 'short' ? l.short : l.long} · ${esc(o.breaks.map((b) => l.leaks[b]).join(', '))}</span><b class="num ${cls(o.tr.net)}">${money(o.tr.net)}</b></li>`).join('')}</ul>` : `<p class="small ok" style="margin:0">${x.coClean}</p>`}
-    ${quoteP('costo', 0, 'sm')}`, { w2: true });
+    <p class="small mute" style="margin:0">${l.x.coWhy}</p>${quoteP('costo', 0, 'sm')}`, { w2: true });
 }
 async function mountCosto() {
   const el = $('#costoChart');
@@ -2437,7 +2455,9 @@ async function mountCosto() {
     a += o.tr.net; if (!o.breaks.length) g += o.tr.net;
     R1.push({ time: ts, value: +a.toFixed(2) }); G1.push({ time: ts, value: +g.toFixed(2) });
   }
-  chart.addLineSeries({ color: '#d6ab5c', lineWidth: 2, priceLineVisible: false }).setData(R1);
+  const real = chart.addLineSeries({ color: '#d6ab5c', lineWidth: 2, priceLineVisible: false, lastValueVisible: true });
+  real.setData(R1);
+  if (real.createPriceLine) real.createPriceLine({ price: 0, color: 'rgba(255,255,255,.25)', lineWidth: 1, lineStyle: 2, axisLabelVisible: false });
   chart.addLineSeries({ color: '#5fb88a', lineWidth: 2, lineStyle: 2, priceLineVisible: false }).setData(G1);
   chart.timeScale().fitContent();
 }
@@ -2517,6 +2537,7 @@ function lecturaCard() {
   const days = Array.isArray(c.days) ? c.days.slice(-5) : [];
   return card('lectura', `<p class="small" style="margin:0">${x.leP}</p>${c.read ? `<p style="margin:0;font-size:15.5px;line-height:1.45">${esc(L(c.read))}</p>` : ''}
     <dl class="kv">${rows.map(([k, v, cl]) => `<dt>${esc(k)}</dt><dd class="${cl}">${esc(String(v))}</dd>`).join('')}</dl>
+    ${c.phase && x.lePhaseWhy[c.phase] ? `<p class="small" style="margin:0">${esc(x.lePhaseWhy[c.phase])}</p>` : ''}${g.rangePct != null ? `<p class="small" style="margin:0">${esc(x.leRemWhy(+g.rangePct))}</p>` : ''}
     ${m.fvg && m.fvg.length ? `<p class="small" style="margin:0"><b>${x.leFvg}:</b> ${esc(m.fvg.slice(0, 4).join(' · '))}</p>` : ''}
     ${story.length ? `<details class="more"><summary>${x.leStory}</summary><ol class="tline">${story.map((s) => `<li>${esc(typeof s === 'string' ? s : [s.t, s.txt || s.msg || s.text].filter(Boolean).join(' · '))}</li>`).join('')}</ol></details>` : ''}
     ${days.length ? `<p class="small" style="margin:0"><b>${x.leDays}:</b> ${esc(days.map((d) => (typeof d === 'string' ? d : [d.date || d.d, d.type || d.kind || d.read].filter(Boolean).join(' '))).join(' · '))}</p>` : ''}`, { tools, w2: true });
@@ -2541,7 +2562,7 @@ function senalesCard() {
     return `<li><span><b class="num">${chiHM(s.ts)}</b> <span class="tag ${sh ? 'down' : 'up'}">${sh ? l.short : l.long}</span> ${esc(x.sgKind[s.kind] || s.kind || '')} ${esc(s.tf ? s.tf + (String(s.tf).endsWith('m') ? '' : 'm') : '')}${s.tier ? ` · ${esc(s.tier)}` : ''}${al ? ` · <span class="up">${x.sgAligned}</span>` : ''}
       <br><span class="small num">${esc(x.sgLine(px(s.entry), px(s.sl), px(s.tp1), s.rr1 != null ? (+s.rr1).toFixed(1) : ''))}</span>
       <br><span class="small">${ed ? esc(x.sgEdge(ed.n, Math.round(ed.wr > 1 ? ed.wr : ed.wr * 100), (+ed.expRnet || 0).toFixed(2))) : x.sgNoEdge}</span></span>${ed ? `<span class="tag ${ed.hasEdge ? 'up' : ''}">${ed.hasEdge ? x.sgHasEdge : x.sgNoEdgeTag}</span>` : ''}</li>`;
-  }).join('')}</ul>${e && e.headline ? `<p class="small" style="margin:0">${esc(x.sgHead(L(e.headline)))}</p>` : ''}`, { tools });
+  }).join('')}</ul>${e && e.headline ? `<p class="small" style="margin:0">${esc(x.sgHead(L(e.headline)))}</p>` : ''}<p class="small mute" style="margin:0">${x.sgTierWhy}</p>`, { tools });
 }
 
 // ---------- inicio por modos ----------
@@ -2604,7 +2625,7 @@ function openCustomize() {
   const l = t(), m = curMode(), d = $('#drawer'), lead = leadOf(m);
   const order = cardOrderOf(m), on = order.filter((id) => cardOn(m, id)).length;
   const sz = S.data.settings.cardSize || {};
-  const icon = (id) => CARD_ICON[id] || (id === 'puerta' ? 'door-open' : id === 'plan' ? 'map' : id === 'ficha' ? 'clipboard-check' : id === 'tudia' ? 'calendar-clock' : id === 'guardian' ? 'shield' : 'newspaper');
+  const icon = (id) => CARD_ICON[id] || (id === 'puerta' ? 'door-open' : id === 'plan' ? 'map' : id === 'ficha' ? 'clipboard-check' : id === 'tudia' ? 'calendar' : id === 'guardian' ? 'shield' : 'newspaper');
   d.querySelector('.in').innerHTML = `<div class="row"><h3 id="drT">${l.custT} · ${l.modes[m]}</h3><button class="btn ghost" data-act="drawerClose" aria-label="${l.close}">${ic('x')}</button></div><p class="small">${l.custP}</p>
     <p class="small ${on > MAX_START ? 'warn' : ''}" style="margin:0 0 8px">${esc(l.custCount(on, MAX_START))}</p>
     ${order.map((id, i) => {
