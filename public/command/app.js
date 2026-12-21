@@ -359,10 +359,11 @@ function gateCard(isLead) {
     <div class="gate">${items.map(([id, h, sub]) => `<label class="check"><input type="checkbox" data-gate="${id}" ${g.checks.includes(id) ? 'checked' : ''}><span>${esc(h)}${sub ? `<small>${esc(sub)}</small>` : ''}</span></label>`).join('')}</div>
     ${paused ? `<p class="blocked">${l.gatePaused}</p>` : ''}
     ${lostToday() ? `<p class="blocked">${ic('lock')} ${l.x.gateLost}</p>` : ''}
+    ${ruleBlockNow() && ruleBlockNow() !== 'lostclose' ? `<p class="blocked">${ic('list-checks')} ${l.x.ruleBlk[ruleBlockNow()]}</p>` : ''}
     ${lock ? `<p class="blocked">${ic('newspaper')} ${esc(l.newsLockP(lock.title, chiHM(lock.until)))}</p>` : ''}
     ${fam ? `<p class="blocked">${ic('calendar-clock')} ${esc(l.gateFamily(fam.name, fam.to))}</p>` : ''}
     ${pend.length ? `<p class="blocked">${ic('search-check')} ${esc(l.gateReview(pend.length))} <button class="btn sm ghost" data-goto="${esc(pend[0].tr.id)}">${l.gateReviewGo}</button></p>` : ''}
-    <div class="gatefoot"><button class="btn gold" data-act="gateOpen" ${done < items.length || paused || lock || fam || pend.length || lostToday() ? 'disabled' : ''}>${ic('door-open')}${done < items.length ? l.gateNeed(items.length - done) : l.gateOpen}</button>
+    <div class="gatefoot"><button class="btn gold" data-act="gateOpen" ${done < items.length || paused || lock || fam || pend.length || lostToday() || ruleBlockNow() ? 'disabled' : ''}>${ic('door-open')}${done < items.length ? l.gateNeed(items.length - done) : l.gateOpen}</button>
      </div></div>`;
 }
 
@@ -530,6 +531,7 @@ function fichaCard(isLead) {
       <label class="full">${l.fichaZone}<select name="zone"><option value="">${l.fichaNoZone}</option>${zoneOpts(f.fam).map((z) => `<option value="${esc(z.id)}" ${z.id === f.zone ? 'selected' : ''}>${esc(z.label)}</option>`).join('')}</select></label>
       <label class="full">${l.setup}<input type="text" name="setup" maxlength="80" value="${esc(f.setup)}"></label>
     </form>
+    ${ruleBlockNow() ? `<p class="blocked" style="margin:0">${l.x.ruleBlk[ruleBlockNow()]}</p>` : waitLeft() ? `<p class="blocked" style="margin:0">${esc(l.x.waitLeft(waitLeft()))}</p>` : ''}
     <div id="fwarn">${fichaWarnHTML(f)}</div>
     <div class="calc" id="fcalc">${calcHTML(c)}</div>
     <p class="note" style="margin:0">${l.sizeNote}</p>
@@ -575,6 +577,8 @@ async function saveFicha() {
   if (c.rr < MIN_RR) { err.hidden = false; err.textContent = l.fichaRR(c.rr.toFixed(2)); return; }
   const n = (S.data.day.fichas || []).length;
   if (n >= S.data.settings.maxTrades) { err.hidden = false; err.textContent = l.fichaMax(n); return; }
+  if (ruleBlockNow()) { err.hidden = false; err.textContent = l.x.ruleBlk[ruleBlockNow()]; return; }
+  if (waitLeft()) { err.hidden = false; err.textContent = l.x.waitLeft(waitLeft()); return; }
   const z = zoneOpts(S.ficha.fam).find((x) => x.id === S.ficha.zone);
   try {
     const j = await api('ficha', { body: { ...S.ficha, zone: z ? z.label : '', against: againstBias(S.ficha), riskUsd: S.ficha.riskUsd || S.data.settings.riskUsd } });
@@ -584,7 +588,7 @@ async function saveFicha() {
     render();
   } catch (e) {
     err.hidden = false;
-    err.textContent = e.code === 'ficha-invalid' ? l.fichaBad : e.code === 'ficha-rr' ? l.fichaRR(c.rr.toFixed(2)) : e.code === 'ficha-max' ? l.fichaMax(n) : l.saveFail;
+    err.textContent = e.code === 'ficha-invalid' ? l.fichaBad : e.code === 'ficha-rr' ? l.fichaRR(c.rr.toFixed(2)) : e.code === 'ficha-max' ? l.fichaMax(n) : e.code === 'rule' ? (l.x.ruleBlk[ruleBlockNow()] || l.x.ruleBlk.lostclose) : l.saveFail;
   }
 }
 
@@ -620,7 +624,7 @@ async function gateSet(open) {
     const j = await api('gate', { body: { checks: S.data.day.gate.checks, open } });
     S.data.day = j.day;
   } catch (e) {
-    if (e.code === 'news') { await loadNews(); toast(t().newsRule); } else if (e.code === 'family') toast(t().gateFamilyShort); else toast(t().saveFail);
+    if (e.code === 'news') { await loadNews(); toast(t().newsRule); } else if (e.code === 'family') toast(t().gateFamilyShort); else if (e.code === 'rule') toast(t().x.ruleBlk[ruleBlockNow()] || t().x.ruleBlk.lostclose); else toast(t().saveFail);
   }
   render();
 }
@@ -1098,6 +1102,10 @@ function rulesOf(trades) {
     if (idx >= s.maxTrades) breaks.push('over');
     if (realized <= -s.dayLossUsd) breaks.push('limit');
     if (S.data.lostAt && chiDate(S.data.lostAt) === day && tr.openedAt > S.data.lostAt) breaks.push('lost');
+    const on = s.rulesOn || [], om = chiMin(tr.openedAt);
+    if (on.includes('nasia') && (om >= 17 * 60 || om < 2 * 60)) breaks.push('asia');
+    if (on.includes('n810') && om >= 8 * 60 && om < 10 * 60) breaks.push('hours');
+    if (on.includes('w15')) { const prevC = Math.max(0, ...dayAll.filter((x) => x.id !== tr.id && x.closedAt && x.closedAt <= tr.openedAt).map((x) => x.closedAt)); if (prevC && tr.openedAt - prevC < 15 * 60e3) breaks.push('wait'); }
     out.push({ tr, breaks });
   }
   const real = trades.reduce((a, x) => a + x.net, 0);
@@ -1377,7 +1385,25 @@ function proposals() {
     const bad = A.length >= 5 && netOf(A) < 0 && A.filter((x) => x.net > 0).length / A.length <= (B.length ? B.filter((x) => x.net > 0).length / B.length : 1);
     if (bad || on) out.push({ id, on, n: A.length, w: winOf(A), net: netOf(A), w2: winOf(B) });
   }
+  for (const id of SHEET_RULES) out.push({ id, on: (S.data.settings.rulesOn || []).includes(id), sheet: true });
   return out;
+}
+// las sugerencias de "Mis reglas de trading" (Claude Doc), con lo que dicen tus datos de cada una
+const SHEET_RULES = ['nasia', 'n810', 'lostclose', 'max5', 'w15', 'trail'];
+const ruleOn = (id) => (S.data.settings.rulesOn || []).includes(id);
+// lo que tus reglas aceptadas cierran ahora mismo (igual que el servidor)
+function ruleBlockNow(now = Date.now()) {
+  const m = chiMin(now);
+  if (ruleOn('nasia') && (m >= 17 * 60 || m < 2 * 60)) return 'nasia';
+  if (ruleOn('n810') && m >= 8 * 60 && m < 10 * 60) return 'n810';
+  if (ruleOn('lostclose') && lostToday()) return 'lostclose';
+  return null;
+}
+// minutos que faltan de la regla de 15 minutos entre trades (0 si no aplica)
+function waitLeft(now = Date.now()) {
+  if (!ruleOn('w15')) return 0;
+  const last = Math.max(0, ...todayTrades().map((x) => x.closedAt || 0), ...(S.data.day.fichas || []).map((f) => f.at || 0));
+  return last ? Math.max(0, Math.ceil((last + 15 * 60e3 - now) / 60e3)) : 0;
 }
 const ruleChecks = () => (S.data.settings.rulesOn || []).filter((id) => t().rules[id]).map((id) => ['r:' + id, t().rules[id][2]]);
 
@@ -1488,12 +1514,13 @@ function huella() {
     if (!near) f.push(['nml', 10]);
   }
   if (S.ficha && pausedSetup(S.ficha.setup)) f.push(['setup', 10]);
+  if (ruleBlockNow(now) === 'nasia' || ruleBlockNow(now) === 'n810') f.push(['rule', 20]);
   // pesos recalibrados con tus trades de las 4 semanas anteriores a este lunes
   const W = huellaWeights().w;
   for (const x of f) if (W[x[0]] != null) x[1] = W[x[0]];
   return { score: Math.min(100, f.reduce((a, x) => a + x[1], 0)), f };
 }
-const H_BASE = { lost: 30, estado: 20, asia: 15, loss: 20, fast: 10, noplan: 10, nml: 10, setup: 10 };
+const H_BASE = { lost: 30, estado: 20, asia: 15, loss: 20, fast: 10, noplan: 10, nml: 10, setup: 10, rule: 20 };
 let hwCache = null;
 function huellaWeights() {
   const mon = mondayOf(today());
@@ -1791,7 +1818,7 @@ function reglasCard() {
       ${act.map((r) => `<li><span>${esc(l.rules[r.id][0])}</span><button class="btn sm ghost" data-rule="${r.id}" data-on="0">${l.rlRemove}</button></li>`).join('')}</ul></div>
      <div><span class="small">${X.rlFocus}</span><p style="margin:2px 0 6px;font:700 17px/1.3 var(--display)">${wf ? esc(l.leaks[wf.k] || wf.k) : esc(X.rlFocusNone)}</p>${wf ? `<span class="small">${esc(X.rlFocusTxt(l.leaks[wf.k] || wf.k, wf.n, money(wf.net)))}</span>` : ''}
       ${ac ? `<p style="margin:10px 0 0"><span class="small">${l.cards.acuerdo}</span><br>${esc(ac)}</p>` : ''}</div></div>
-    ${prop.length ? `<span class="small">${X.rlPropT}</span>${prop.map((r) => { const R = l.rules[r.id], o = off.has(r.id); return `<div class="rule"><div class="row"><b>${esc(R[0])}</b>${o ? `<span class="tag">${X.rlOffTag}</span>` : ''}</div>${o ? '' : `<span class="small">${esc(R[1](r.n, r.w, money(r.net), r.w2))}</span>`}
+    ${prop.length ? `<span class="small">${X.rlPropT}</span>${prop.some((r) => r.sheet) ? `<p class="small" style="margin:0"><b>${X.sheetT}.</b> ${X.sheetP}</p>` : ''}${prop.map((r) => { const R = l.rules[r.id], o = off.has(r.id); return `<div class="rule"><div class="row"><b>${esc(R[0])}</b>${o ? `<span class="tag">${X.rlOffTag}</span>` : ''}</div>${o ? '' : `<span class="small">${esc(r.sheet ? R[1]() : R[1](r.n, r.w, money(r.net), r.w2))}</span>`}
       <div class="gatefoot">${o ? `<button class="btn sm ghost" data-ruleoff="${r.id}" data-off="0">${X.rlBack}</button>` : `<button class="btn sm gold" data-rule="${r.id}" data-on="1">${l.rlAccept}</button><button class="btn sm ghost" data-ruleoff="${r.id}" data-off="1">${X.rlOff}</button>`}</div></div>`; }).join('')}` : `<p class="mute small" style="margin:0">${l.rlNone}</p>`}`, { w2: true });
 }
 async function setRuleOff(id, off) {
@@ -1802,7 +1829,9 @@ async function setRuleOff(id, off) {
 async function setRule(id, on) {
   const cur = new Set(S.data.settings.rulesOn || []);
   on ? cur.add(id) : cur.delete(id);
-  try { const j = await api('settings', { body: { rulesOn: [...cur] } }); S.data.settings = j.settings; render(); } catch { toast(t().saveFail); }
+  const body = { rulesOn: [...cur] };
+  if (id === 'max5' && on && S.data.settings.maxTrades > 5) body.maxTrades = 5;
+  try { const j = await api('settings', { body }); S.data.settings = j.settings; render(); } catch { toast(t().saveFail); }
 }
 
 // ---------- en tu telefono ----------
@@ -1824,7 +1853,14 @@ function vivoCard() {
   const read = S.data.accountsAt ? l.guardRead(l.ago(minsAgo(S.data.accountsAt))) : '';
   const s = S.data.settings, room = dayRoom(), left = Math.max(0, s.maxTrades - todayTrades().length);
   const extra = `<ul class="list"><li><span>${l.x.vvRoom}</span><b class="num ${room < s.riskUsd ? 'down' : ''}">${s.focusR ? (room / s.riskUsd).toFixed(1) + ' R' : money(room, false)}</b></li><li><span>${l.x.vvLeft}</span><b class="num ${left ? '' : 'warn'}">${esc(l.x.vvLeftOf(left, s.maxTrades))}</b></li></ul>`;
-  return card('vivo', `${open.length ? `<ul class="list">${open.map((p) => `<li><span><b>${esc(p.fam)}</b> <span class="tag ${p.side === 'short' ? 'down' : 'up'}">${p.side === 'short' ? l.short : l.long}</span> <span class="small">${esc(p.acct)}</span><br><span class="small num">${l.vSize} ${px(p.size)} · ${l.vEntry} ${px(p.entry)}</span></span>${p.stop ? `<span class="tag up">${l.vStop}</span>` : `<span class="tag down">${l.vNoStop}</span>`}</li>`).join('')}</ul>` : `<div class="empty">${ic('circle-check')}<span>${l.vNone}</span></div>`}${extra}<span class="small">${read}</span>`, { cls: open.some((p) => !p.stop) ? 'hot' : '' });
+  const trailHTML = (p) => {
+    const tr = p.trail, X = l.x;
+    if (!tr || !tr.r0) return p.stop ? '' : `<br><span class="small warn">${X.trNoR}</span>`;
+    const r = (v) => (v == null ? '—' : (v > 0 ? '+' : '') + (+v).toFixed(1));
+    return `<br><span class="small num ${tr.rNow > 0 ? 'up' : tr.rNow < 0 ? 'down' : ''}">${esc(X.trR(r(tr.rNow), r(tr.bestR)))}</span><br><span class="small ${tr.behind ? 'warn' : ''}">${tr.rec != null ? esc(X.trRec(px(tr.rec))) : X.trWait}</span>`;
+  };
+  const tagOf = (p) => (!p.stop ? `<span class="tag down">${l.vNoStop}</span>` : p.trail && p.trail.behind ? `<span class="tag warn">${l.x.trUp}</span>` : `<span class="tag up">${p.trail && p.trail.rec != null ? l.x.trOk : l.vStop}</span>`);
+  return card('vivo', `${open.length ? `<ul class="list">${open.map((p) => `<li><span><b>${esc(p.fam)}</b> <span class="tag ${p.side === 'short' ? 'down' : 'up'}">${p.side === 'short' ? l.short : l.long}</span> <span class="small">${esc(p.acct)}</span><br><span class="small num">${l.vSize} ${px(p.size)} · ${l.vEntry} ${px(p.entry)}${p.stopPx ? ` · ${l.stop} ${px(p.stopPx)}` : ''}</span>${trailHTML(p)}</span>${tagOf(p)}</li>`).join('')}</ul><p class="small" style="margin:0">${l.x.trP}</p>` : `<div class="empty">${ic('circle-check')}<span>${l.vNone}</span></div>`}${extra}<span class="small">${read}</span>`, { cls: open.some((p) => !p.stop) ? 'hot' : '' });
 }
 
 // ---------- tamaño que se gana ----------

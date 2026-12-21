@@ -158,6 +158,18 @@ export function familyBlock(blocks, now = Date.now()) {
   return (blocks || []).find((b) => b && FAMILY_RE.test(b.name || '') && (hm2(b.from) <= hm2(b.to) ? m >= hm2(b.from) && m < hm2(b.to) : m >= hm2(b.from) || m < hm2(b.to))) || null;
 }
 
+// reglas de tu hoja que aceptaste en TDL Command y que cierran la puerta y la ficha:
+//   nasia     -> no operar Asia (17:00 a 02:00 CT)
+//   n810      -> no operar de 8:00 a 10:00 CT
+//   lostclose -> con una cuenta perdida hoy, la plataforma queda cerrada el resto del dia
+export function ruleBlock(rulesOn, now = Date.now(), lostAt = null) {
+  const on = new Set(rulesOn || []), m = chiMinOf(now);
+  if (on.has('nasia') && (m >= 17 * 60 || m < 2 * 60)) return { rule: 'nasia', until: '02:00' };
+  if (on.has('n810') && m >= 8 * 60 && m < 10 * 60) return { rule: 'n810', until: '10:00' };
+  if (on.has('lostclose') && lostAt && chicagoDate(lostAt) === chicagoDate(now)) return { rule: 'lostclose', until: null };
+  return null;
+}
+
 export function cleanReview(b) {
   const emotions = ['calm', 'focused', 'neutral', 'anxious', 'frustrated'];
   return {
@@ -435,7 +447,7 @@ export default async (req) => {
           risk: (snap.risk && snap.risk[a.id]) || null,
           inactivity: (snap.inactivity && snap.inactivity[a.id]) || null,
           rules: (snap.rules && snap.rules[a.id]) || [], createdAt: a.createdAt || null,
-          open: ((snap.open && snap.open[a.id]) || []).map((p) => ({ symbol: p.symbol, fam: familyOf(p.symbol), side: p.side, size: p.size, entry: p.entry, stop: !!p.stop, openedAt: p.openedAt }))
+          open: ((snap.open && snap.open[a.id]) || []).map((p) => ({ symbol: p.symbol, fam: familyOf(p.symbol), side: p.side, size: p.size, entry: p.entry, stop: !!p.stop, stopPx: p.stopPx || null, openedAt: p.openedAt, trail: p.trail || null }))
         })),
         accountsAt: snap.updatedAt || null
       });
@@ -547,6 +559,9 @@ export default async (req) => {
         const settingsG = { ...DEFAULT_SETTINGS, ...(await readJSON(store, 'settings', {})) };
         const fb = familyBlock(settingsG.blocks, now);
         if (fb) return json({ error: 'family', block: fb }, 409);
+        const snapG = await readJSON(getStore('live'), 'snapshot', null);
+        const rb = ruleBlock(settingsG.rulesOn, now, snapG && snapG.lostAt);
+        if (rb) return json({ error: 'rule', block: rb }, 409);
         day.gate.openAt = now;
         const log = await readJSON(store, 'gatelog', {});
         if (!log[today]) { log[today] = now; await store.setJSON('gatelog', log); }
@@ -575,6 +590,9 @@ export default async (req) => {
       if (f.rr == null || f.rr < MIN_RR) return json({ error: 'ficha-rr', rr: f.rr }, 400);
       const settingsF = { ...DEFAULT_SETTINGS, ...(await readJSON(store, 'settings', {})) };
       if (day.fichas.length >= settingsF.maxTrades) return json({ error: 'ficha-max' }, 409);
+      const snapF = await readJSON(getStore('live'), 'snapshot', null);
+      const rbF = ruleBlock(settingsF.rulesOn, now, snapF && snapF.lostAt);
+      if (rbF) return json({ error: 'rule', block: rbF }, 409);
       day.fichas = day.fichas.concat(f).slice(-40);
       await store.setJSON('fichas', (await readJSON(store, 'fichas', [])).concat(f).slice(-500));
       await syncPlans(f, null);

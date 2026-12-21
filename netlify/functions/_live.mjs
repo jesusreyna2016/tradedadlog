@@ -23,9 +23,10 @@
 import { getStore } from '@netlify/blobs';
 import { listSubs, sendTo } from './_push.mjs';
 import { latestPrices, trackExcursions, excursionOf } from './_excursion.mjs';
+import { trailStep } from './_trail.mjs';
 import { trackPayouts } from './_payouts.mjs';
 import { brakeShadow, brakeConfig } from './_brake.mjs';
-import { hasKey, listAccounts, getAccount, openPositions, workingOrders, closedPositions, hasStop, familyOf, tradingPolicy, lastClosedAt, fillsSince, useBudget, budgetStatus } from './_mfp.mjs';
+import { hasKey, listAccounts, getAccount, openPositions, workingOrders, closedPositions, hasStop, stopPriceOf, familyOf, tradingPolicy, lastClosedAt, fillsSince, useBudget, budgetStatus } from './_mfp.mjs';
 
 const chicago = (ms) => {
   const p = {};
@@ -37,6 +38,7 @@ const $ = (v) => '$' + Math.abs(+v || 0).toFixed(0);
 
 // Mensajes en lenguaje simple, con el tono de TDL Command: claros y tranquilos, sin regaños.
 // Los de riesgo real (sin stop, tamaño, margen) dicen el dato y el paso, sin rodeos.
+const pxs = (v) => (+v).toLocaleString('en-US', { maximumFractionDigits: Math.abs(v) >= 1000 ? 1 : 4 });
 const M = {
   noPlan: (l, acc, fam, side, hm) => l === 'en'
     ? { title: `${fam}: a trade without a ticket`, body: `${acc}: ${side} at ${hm}. Check that your stop is in, and jot down in TDL Command why you entered.` }
@@ -44,6 +46,12 @@ const M = {
   revenge: (l, acc, fam, mins) => l === 'en'
     ? { title: `${fam}: you entered during your break`, body: `${acc}: ${mins} min after a loss. Breathe, protect the trade with your stop, and take the rest of your break.` }
     : { title: `${fam}: entraste durante tu pausa`, body: `${acc}: ${mins} min después de una pérdida. Respira, protege el trade con tu stop y tómate el resto de la pausa.` },
+  trailBe: (l, acc, fam, rec) => l === 'en'
+    ? { title: `${fam}: +1R in your favor`, body: `${acc}: move your stop to your entry${rec ? ` (${pxs(rec)})` : ''}. From here this trade can no longer cost you.` }
+    : { title: `${fam}: +1R a tu favor`, body: `${acc}: sube tu stop a tu entrada${rec ? ` (${pxs(rec)})` : ''}. Desde aquí este trade ya no te puede costar.` },
+  trailMove: (l, acc, fam, r, rec) => l === 'en'
+    ? { title: `${fam}: +${r}R, your stop follows`, body: `${acc}: leave your stop 1R behind the best price${rec ? `, at ${pxs(rec)}` : ''}. It only moves in your favor.` }
+    : { title: `${fam}: +${r}R, tu stop lo sigue`, body: `${acc}: deja tu stop 1R detrás del mejor precio${rec ? `, en ${pxs(rec)}` : ''}. Solo se mueve a tu favor.` },
   noStop: (l, acc, fam, room) => l === 'en'
     ? { title: `${fam}: your trade has no stop`, body: `${acc}: place your stop now so the account is protected.${room != null ? ` There is ${$(room)} left before the account limit.` : ''}` }
     : { title: `${fam}: tu trade no tiene stop`, body: `${acc}: pon tu stop ahora para proteger la cuenta.${room != null ? ` Quedan ${$(room)} antes del límite de la cuenta.` : ''}` },
@@ -283,7 +291,7 @@ export async function runLive(nowMs = Date.now()) {
           }
         }
       } catch (e) { log.push(a.account_number + ' politica: ' + e.message); }
-      open[a.id] = pos.map((p) => ({ id: p.id, symbol: p.symbol, side: p.side, size: p.size, entry: p.entry_price, openedAt: p.opened_at, stop: hasStop(p, orders) }));
+      open[a.id] = pos.map((p) => ({ id: p.id, symbol: p.symbol, side: p.side, size: p.size, entry: p.entry_price, openedAt: p.opened_at, stop: hasStop(p, orders), stopPx: stopPriceOf(p, orders), acctName: name }));
 
       openAll.push(...pos);
       for (const p of pos) {
@@ -471,8 +479,29 @@ export async function runLive(nowMs = Date.now()) {
   if (openAll.length) {
     try {
       const exc = (await store.get('excursion', { type: 'json' }).catch(() => null)) || {};
-      trackExcursions(exc, openAll, await latestPrices(openAll), nowMs);
+      const prices = await latestPrices(openAll);
+      trackExcursions(exc, openAll, prices, nowMs);
       await store.setJSON('excursion', exc);
+      // salida con stop que sigue al precio: donde va el stop ahora y un aviso a +1R y en cada R nuevo
+      const trail = (await store.get('trail', { type: 'json' }).catch(() => null)) || {};
+      const raw = Object.fromEntries(openAll.map((p) => [p.id, p]));
+      for (const list of Object.values(open)) for (const o of list || []) {
+        const rp = raw[o.id];
+        const px = rp ? prices[rp.provider + '|' + rp.coin] : null;
+        // la primera vez que se ve una posicion solo se anota donde va; los avisos empiezan en la vuelta siguiente
+        const fresh = !trail[o.id];
+        const t = (trail[o.id] ||= { at: nowMs });
+        t.at = nowMs;
+        const r = trailStep(t, { side: o.side, entry: +o.entry, stopPx: o.stopPx }, px, exc[o.id]);
+        if (r.r0 && r.rNow != null) o.trail = { r0: r.r0, rNow: r.rNow, bestR: r.bestR, rec: r.rec, behind: r.behind, px: r.px };
+        if (!fresh) for (const ev of r.events) {
+          const fam = familyOf(o.symbol);
+          await notify(ev.k === 'be' ? M.trailBe(lang, o.acctName, fam, ev.rec) : M.trailMove(lang, o.acctName, fam, ev.bestR, ev.rec), 'trail-' + o.id + '-' + ev.k + (ev.bestR | 0));
+          log.push(o.acctName + ' ' + fam + ' salida ' + ev.k + ' ' + (ev.bestR | 0) + 'R');
+        }
+      }
+      for (const id of Object.keys(trail)) if (nowMs - (trail[id].at || 0) > 3 * 86400e3) delete trail[id];
+      await store.setJSON('trail', trail);
     } catch (e) { log.push('recorrido: ' + e.message); }
   }
   const snapAcct = (a) => ({ id: a.id, number: a.account_number, name: a.name, stage: a.stage, status: a.status, startingBalance: a.starting_balance, balance: a.balance, createdAt: Math.round(a.created_at) });
