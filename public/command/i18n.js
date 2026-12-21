@@ -132,7 +132,7 @@ export const T = {
     // revision
     revT: 'Revisión semanal', revP: (a, b) => `Semana del ${a} al ${b}`, revReal: 'Real', revRules: 'Con tus reglas', revCost: 'Costo de no seguirte',
     revCurve: 'Tu semana: real contra tus reglas', revLeaks: 'Fugas', revLeakNone: 'Ningún trade rompió tus reglas esta semana.',
-    leaks: { ficha: 'Sin ficha', gate: 'Antes de abrir la puerta', revenge: 'Dentro de la pausa tras una pérdida', over: 'Más trades que tu máximo', limit: 'Después de tocar el límite del día', lost: 'Después de perder una cuenta' },
+    leaks: { ficha: 'Sin ficha', gate: 'Antes de abrir la puerta', revenge: 'Dentro de la pausa tras una pérdida', over: 'Más trades que tu máximo', limit: 'Después de tocar el límite del día', lost: 'Después de perder una cuenta', asia: 'En Asia', hours: 'Entre 8 y 10 CT', wait: 'Menos de 15 min tras otro trade' },
     revEmo: 'Cómo estabas y cómo te fue', revEmoNone: 'Revisa trades en el journal para ver esto.', revDays: 'Días',
     revWrite: 'Tu reflexión', revGood: 'Qué salió bien', revChange: 'Qué cambias la próxima semana', revRule: 'Una regla para la próxima semana', revSave: 'Guardar reflexión', revSaved: 'Reflexión guardada.',
     rulesNote: 'Se mide con tus reglas de hoy. Ficha y puerta cuentan desde que empezaste a usar TDL Command.',
@@ -220,7 +220,7 @@ export const T = {
     estP: 'Antes de abrir: ¿cómo llegas hoy?', estSleep: 'Sueño', estMood: 'Ánimo', estStake: 'Presión por el dinero', estLow: 'Hoy llegas cansado o presionado. Un día así pide medio riesgo, o descansar.', estOk: 'Llegas bien. Tu plan te espera.', estSave: 'Guardar', estSaved: 'Check-in guardado.',
     // huella
     hP: 'Qué tanto se parece este momento a los que te han costado.', hLow: 'Tranquilo', hMid: 'Con cuidado', hHigh: 'Mejor espera',
-    hF: { lost: 'Hoy perdiste una cuenta', estado: 'Llegas cansado o presionado', asia: 'Sesión de Asia o de noche', loss: 'Perdiste hace menos de 30 min', fast: 'Otro trade hace menos de 10 min', noplan: 'El plan no da entrada ahora', nml: 'Precio lejos de tus zonas', setup: 'El setup de tu ficha está en pausa' },
+    hF: { rule: 'Una franja que tus reglas cierran', lost: 'Hoy perdiste una cuenta', estado: 'Llegas cansado o presionado', asia: 'Sesión de Asia o de noche', loss: 'Perdiste hace menos de 30 min', fast: 'Otro trade hace menos de 10 min', noplan: 'El plan no da entrada ahora', nml: 'Precio lejos de tus zonas', setup: 'El setup de tu ficha está en pausa' },
     hFev: (w, n, b) => `Con esto ganaste el ${w}% (${n} trades); tu promedio es ${b}%.`, hCal: (n) => `Los pesos se ajustan cada lunes con tus ${n} trades de las 4 semanas anteriores.`, hCalWait: 'Los pesos se ajustan solos cuando haya 20 trades de las 4 semanas anteriores.',
     hEv: (a, b, c) => `${a}: ganaste el ${b} de las veces (${c} trades).`, hEvRest: 'El resto', hNone: 'Nada pesa ahora mismo.',
     // zonas
@@ -238,7 +238,13 @@ export const T = {
       r15: ['Nada de entradas en los 15 min después de una pérdida', (n, w, net, w2) => `${n} trades abiertos a menos de 15 min de perder ganaron el ${w} y sumaron ${net}. El resto ganó el ${w2}.`, 'Pasaron 15 min desde mi última pérdida'],
       rasia: ['En Asia, máximo 2 trades', (n, w, net, w2) => `En Asia hiciste ${n} trades: ganaron el ${w} y sumaron ${net}. Fuera de Asia ganaste el ${w2}.`, 'Si es Asia: llevo menos de 2 trades'],
       r2l: ['Paro el día después de 2 pérdidas seguidas', (n, w, net, w2) => `${n} trades después de 2 pérdidas seguidas ganaron el ${w} y sumaron ${net}. El resto ganó el ${w2}.`, 'No vengo de 2 pérdidas seguidas hoy'],
-      rfast: ['Un trade cada 10 min como mucho', (n, w, net, w2) => `${n} trades abiertos a menos de 10 min del anterior ganaron el ${w} y sumaron ${net}. El resto ganó el ${w2}.`, 'Pasaron 10 min desde mi último trade']
+      rfast: ['Un trade cada 10 min como mucho', (n, w, net, w2) => `${n} trades abiertos a menos de 10 min del anterior ganaron el ${w} y sumaron ${net}. El resto ganó el ${w2}.`, 'Pasaron 10 min desde mi último trade'],
+      nasia: ['No opero Asia (5 p. m. a 2 a. m. CT)', () => 'De 5 p. m. a 2 a. m. CT perdiste $15,202 en 213 trades: es tu peor franja (análisis de tus trades de MFP, 18 dic).', 'No es horario de Asia (5 p. m. a 2 a. m. CT)'],
+      n810: ['No opero de 8:00 a 10:00 CT', () => 'En esa franja perdiste $8,008 en 95 trades, con 20% de acierto (mismo análisis).', 'No son entre las 8:00 y las 10:00 CT'],
+      lostclose: ['Si pierdo una cuenta, cierro la plataforma el resto del día', () => 'El 15 dic perdiste 3 cuentas en un día, y este fin de semana seguiste operando cuentas perdidas (revisiones del Coach).', 'Hoy no perdí ninguna cuenta'],
+      max5: ['Máximo 5 trades por sesión', () => 'La semana al 19 dic sobreoperaste 4 de 5 días: el plan dio +0.52R por trade y tu ejecución −0.06R (Session Analyst).', 'Llevo menos de 5 trades hoy'],
+      w15: ['Espero 15 minutos entre trades', () => 'Los trades que cerraste en menos de 10 minutos perdieron $26,514 (análisis del 18 dic).', 'Pasaron 15 minutos desde mi último trade'],
+      trail: ['Salgo con un stop que sigue al precio', () => 'De 204 trades que llegaron a +2R, 95 terminaron en cero o en pérdida. Con esta salida: +$1,443 en vez de −$18,374 (velas de 5 min, 1R = $50).', 'Sé dónde va mi stop: a +1R a mi entrada, luego 1R detrás del mejor precio']
     },
     // movil
     mvP: 'Avisos de pérdida y pausa, trade sin stop, poco margen y precio en tu zona.',
@@ -307,6 +313,10 @@ export const T = {
       zonesNone: ['Sin zonas activas para este mercado.', 'Este mercado no tiene zonas activas. Sin zona, no hay trade.', 'Hoy no hay zonas activas aquí: puedes mirar otro mercado o esperar.']
     },
     x: {
+      sheetT: 'De tu hoja de reglas', sheetP: 'Las sugerencias de Mis reglas de trading. Acepta las que quieras y TDL Command las cuida por ti.',
+      ruleBlk: { nasia: 'Aceptaste no operar Asia: la puerta se abre a las 02:00 CT.', n810: 'Aceptaste no operar de 8 a 10 CT: la puerta se abre a las 10:00.', lostclose: 'Aceptaste cerrar al perder una cuenta: hoy la puerta queda cerrada.' },
+      waitLeft: (m) => `Tu regla de 15 minutos: espera ${m} min más antes del siguiente trade.`,
+      trR: (r, b) => `Vas en ${r} R (mejor ${b} R)`, trRec: (v) => `Tu stop va en ${v}`, trWait: 'Hasta +1R no se toca: deja trabajar al stop.', trUp: 'Sube tu stop', trOk: 'Stop en su lugar', trNoR: 'Pon tu stop para medir el trade en R.', trP: 'A +1R tu stop va a tu entrada; luego, 1R detrás del mejor precio. Te avisa en el teléfono.',
       zInWhat: (g, s, fav) => `El precio entró a tu zona ${g} de ${s}. ${fav === true ? 'Va a favor del sesgo de ahora: es el tipo de momento que esperas.' : fav === false ? 'Va contra el sesgo de ahora: pide más confirmación o déjala pasar.' : 'El sesgo no marca lado: deja que la vela decida.'}`,
       zInSteps: ['Espera a que cierre una vela de 5 min que respete la zona.', 'Llena tu ficha: entrada, stop detrás de la zona y objetivo.', 'Si la vela cierra del otro lado, la zona falló: no hay trade.'],
       zInPlan: (e, s, tp, rr) => `Plan de la zona: entrada ${e}, stop ${s}, objetivo ${tp}${rr ? ` (${rr} R)` : ''}.`,
@@ -491,7 +501,7 @@ export const T = {
     replayNone: 'No candles for this trade.', replayLoading: 'Loading candles…',
     revT: 'Weekly review', revP: (a, b) => `Week of ${a} to ${b}`, revReal: 'Real', revRules: 'With your rules', revCost: 'Cost of not following yourself',
     revCurve: 'Your week: real vs your rules', revLeaks: 'Leaks', revLeakNone: 'No trade broke your rules this week.',
-    leaks: { ficha: 'No ticket', gate: 'Before opening the gate', revenge: 'Inside the pause after a loss', over: 'More trades than your max', limit: 'After hitting the daily limit', lost: 'After losing an account' },
+    leaks: { ficha: 'No ticket', gate: 'Before opening the gate', revenge: 'Inside the pause after a loss', over: 'More trades than your max', limit: 'After hitting the daily limit', lost: 'After losing an account', asia: 'In Asia', hours: 'Between 8 and 10 CT', wait: 'Under 15 min after another trade' },
     revEmo: 'How you felt and how it went', revEmoNone: 'Review trades in the journal to see this.', revDays: 'Days',
     revWrite: 'Your reflection', revGood: 'What went well', revChange: 'What you change next week', revRule: 'One rule for next week', revSave: 'Save reflection', revSaved: 'Reflection saved.',
     rulesNote: "Measured with today's rules. Ticket and gate count from when you started using TDL Command.",
@@ -575,7 +585,7 @@ export const T = {
     planCrypto: 'Crypto plan', sym: 'Market', planWhy: 'Why', planZone: 'Best zone', planNoSym: (x) => `Today's plan does not cover ${x}.`,
     estP: 'Before you open: how do you show up today?', estSleep: 'Sleep', estMood: 'Mood', estStake: 'Money pressure', estLow: 'You are tired or under pressure today. A day like this calls for half risk, or rest.', estOk: 'You show up well. Your plan is waiting.', estSave: 'Save', estSaved: 'Check-in saved.',
     hP: 'How much this moment looks like the ones that cost you.', hLow: 'Calm', hMid: 'Careful', hHigh: 'Better wait',
-    hF: { lost: 'You lost an account today', estado: 'You are tired or under pressure', asia: 'Asia or night session', loss: 'You lost less than 30 min ago', fast: 'Another trade less than 10 min ago', noplan: 'The plan gives no entry now', nml: 'Price far from your zones', setup: 'The setup on your ticket is paused' },
+    hF: { rule: 'A window your rules close', lost: 'You lost an account today', estado: 'You are tired or under pressure', asia: 'Asia or night session', loss: 'You lost less than 30 min ago', fast: 'Another trade less than 10 min ago', noplan: 'The plan gives no entry now', nml: 'Price far from your zones', setup: 'The setup on your ticket is paused' },
     hFev: (w, n, b) => `With this you won ${w}% (${n} trades); your average is ${b}%.`, hCal: (n) => `The weights adjust every Monday with your ${n} trades from the previous 4 weeks.`, hCalWait: 'The weights adjust on their own once there are 20 trades from the previous 4 weeks.',
     hEv: (a, b, c) => `${a}: you won ${b} of the time (${c} trades).`, hEvRest: 'The rest', hNone: 'Nothing weighs right now.',
     zNow: 'Price now', zNml: "No man's land", zIn: (g, s) => `Price is in the ${g} ${s} zone. Wait for the 5-min candle to confirm.`, zNear: (d, g) => `${d} pts from the nearest ${g} zone.`, zNoPrice: 'No recent price for this market.',
@@ -588,7 +598,13 @@ export const T = {
       r15: ['No entries in the 15 min after a loss', (n, w, net, w2) => `${n} trades opened less than 15 min after a loss won ${w} and added up to ${net}. The rest won ${w2}.`, '15 min have passed since my last loss'],
       rasia: ['In Asia, 2 trades max', (n, w, net, w2) => `In Asia you made ${n} trades: they won ${w} and added up to ${net}. Outside Asia you won ${w2}.`, 'If it is Asia: I have made fewer than 2 trades'],
       r2l: ['I stop the day after 2 losses in a row', (n, w, net, w2) => `${n} trades after 2 losses in a row won ${w} and added up to ${net}. The rest won ${w2}.`, 'I am not coming off 2 losses in a row today'],
-      rfast: ['One trade every 10 min at most', (n, w, net, w2) => `${n} trades opened less than 10 min after the previous one won ${w} and added up to ${net}. The rest won ${w2}.`, '10 min have passed since my last trade']
+      rfast: ['One trade every 10 min at most', (n, w, net, w2) => `${n} trades opened less than 10 min after the previous one won ${w} and added up to ${net}. The rest won ${w2}.`, '10 min have passed since my last trade'],
+      nasia: ['I do not trade Asia (5 PM to 2 AM CT)', () => 'From 5 PM to 2 AM CT you lost $15,202 over 213 trades: your worst window (analysis of your MFP trades, Dec 18).', 'It is not Asia hours (5 PM to 2 AM CT)'],
+      n810: ['I do not trade from 8:00 to 10:00 CT', () => 'In that window you lost $8,008 over 95 trades, with a 20% win rate (same analysis).', 'It is not between 8:00 and 10:00 CT'],
+      lostclose: ['If I lose an account, I close the platform for the rest of the day', () => 'On Dec 15 you lost 3 accounts in one day, and this weekend you kept trading lost accounts (Coach reviews).', 'I have not lost an account today'],
+      max5: ['Max 5 trades per session', () => 'The week to Dec 19 you overtraded 4 of 5 days: the plan made +0.52R per trade and your execution −0.06R (Session Analyst).', 'I have fewer than 5 trades today'],
+      w15: ['I wait 15 minutes between trades', () => 'Trades you closed in under 10 minutes lost $26,514 (Dec 18 analysis).', '15 minutes have passed since my last trade'],
+      trail: ['I exit with a stop that follows price', () => 'Of 204 trades that reached +2R, 95 ended at zero or a loss. With this exit: +$1,443 instead of −$18,374 (5-min candles, 1R = $50).', 'I know where my stop goes: at +1R to my entry, then 1R behind the best price']
     },
     mvP: 'Alerts for a loss and pause, a trade without a stop, low margin and price at your zone.',
     vNone: 'No open positions.', vSize: 'size', vEntry: 'entry', vStop: 'with stop', vNoStop: 'no stop',
@@ -641,6 +657,10 @@ export const T = {
       zonesNone: ['No active zones for this market.', 'This market has no active zones. No zone, no trade.', 'No active zones here today: you can look at another market or wait.']
     },
     x: {
+      sheetT: 'From your rules sheet', sheetP: 'The suggestions in My trading rules. Accept the ones you want and TDL Command watches them for you.',
+      ruleBlk: { nasia: 'You chose not to trade Asia: the gate opens at 02:00 CT.', n810: 'You chose not to trade from 8 to 10 CT: the gate opens at 10:00.', lostclose: 'You chose to close when you lose an account: the gate stays closed today.' },
+      waitLeft: (m) => `Your 15-minute rule: wait ${m} more min before the next trade.`,
+      trR: (r, b) => `At ${r} R (best ${b} R)`, trRec: (v) => `Your stop goes at ${v}`, trWait: 'Until +1R nothing moves: let the stop work.', trUp: 'Move your stop up', trOk: 'Stop in place', trNoR: 'Place your stop to measure the trade in R.', trP: 'At +1R your stop goes to your entry; then 1R behind the best price. Your phone gets an alert.',
       zInWhat: (g, s, fav) => `Price entered your ${g} ${s} zone. ${fav === true ? 'It goes with the current bias: this is the kind of moment you wait for.' : fav === false ? 'It goes against the current bias: ask for more confirmation or let it pass.' : 'The bias shows no side: let the candle decide.'}`,
       zInSteps: ['Wait for a 5-min candle to close that respects the zone.', 'Fill in your ticket: entry, stop behind the zone and target.', 'If the candle closes on the other side, the zone failed: no trade.'],
       zInPlan: (e, s, tp, rr) => `Zone plan: entry ${e}, stop ${s}, target ${tp}${rr ? ` (${rr} R)` : ''}.`,

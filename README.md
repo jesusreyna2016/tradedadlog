@@ -27,6 +27,9 @@ Private command center (owner only): landing, home with today's plan, the gate, 
   - Cards from the demo that were missing: cost of not following yourself (real against rules-only curve), zone alert, accounts. Gate items match the demo (closed 5m candle instead of news) with a breathing minute and an open state; a lost account closes the gate and starts a 4 h pause. Size steps up to 1.5x after 5 clean days. Monthly cap for buying accounts (`monthCap`), dismissable rule proposals (`rulesOff`), night ritual history (`ritlog`).
   - Indicators: market read from `live/market.json` (`action=market`, 3 min cache) and Scalp CC signals from `scalp-cc-bus/signals/<UTC day>.jsonl` with the measured edge from `live/edge.json` (`action=signals&fam=`). The day timeline adds VWAP crosses and the return to the day open. Reviews of today's trades also go to the Coach through `/api/tos-capture`.
   - The Lab card is compact by default; the detail opens on tap.
+- v5 (exits and your rules):
+  - Exit with a stop that follows price (`_trail.mjs`): 1R is the distance to the first stop seen. At +1R the stop goes to entry, then 1R behind the best price. The watcher reads the stop price from working orders and the price it already samples each minute (`_excursion.mjs`), pushes at +1R and at each new R, and the live card shows R now, best R and where the stop goes. It only reads and alerts; moving the stop needs a trading key.
+  - Rules from "My trading rules" can be accepted in the rules card: no Asia, no 8 to 10 CT, close after losing an account, max 5 trades, 15 minutes between trades and the trailing exit. Accepted time and lost-account rules close the gate and the ticket (`ruleBlock`, also enforced by the API) and count in the cost of not following yourself.
 
 ## Develop
 ```

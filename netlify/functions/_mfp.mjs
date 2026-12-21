@@ -149,6 +149,16 @@ export function hasStop(pos, orders) {
     (o.target_position_id === pos.id || (o.symbol === pos.symbol && (o.reduce_only || o.bracket_role === 'stop_loss' || String(o.side).toLowerCase() === closeSide))));
 }
 
+// precio del stop que protege la posicion (el mas cercano a la entrada si hay varios); null si no hay
+export function stopPriceOf(pos, orders) {
+  const closeSide = pos.side === 'long' ? 'sell' : 'buy';
+  const px = orders.filter((o) => (o.bracket_role === 'stop_loss' || /^stop/.test(o.type || '')) &&
+    (o.target_position_id === pos.id || (o.symbol === pos.symbol && (o.reduce_only || o.bracket_role === 'stop_loss' || String(o.side).toLowerCase() === closeSide))))
+    .map((o) => +(o.trigger_price ?? o.stop_price ?? o.price)).filter((v) => v > 0);
+  if (!px.length) return null;
+  return pos.side === 'long' ? Math.max(...px) : Math.min(...px);
+}
+
 // 'XYZ100' -> 'NQ' (familia de Mi Mesa)
 export function familyOf(symbol) {
   const s = String(symbol || '').toUpperCase().replace(/^[A-Z0-9]+:/, '');
