@@ -1,8 +1,8 @@
 // Cron del vigilante en vivo de Mi Mesa (MyFundedPerps): cada minuto.
 // La logica esta en _live.mjs.
-import { runLive } from './_live.mjs';
+import { runLive } from '../netlify/functions/_live.mjs';
 
-export const config = { schedule: '* * * * *' };
+// Horario: '* * * * *' (UTC), ahora en GitHub Actions (.github/workflows/crons.yml), ya no en Netlify
 
 export default async () => {
   let r;

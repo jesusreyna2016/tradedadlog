@@ -1,0 +1,94 @@
+# Tareas programadas de tradedadlog, fuera de Netlify.
+#
+# Antes eran scheduled functions de Netlify y gastaban sus creditos (live-cron corria cada
+# minuto). En un repo publico GitHub Actions no cobra minutos, asi que aqui salen gratis.
+# El codigo es el mismo (carpeta jobs/); los datos siguen en Netlify Blobs y se leen por la
+# API de Netlify (ver jobs/run.mjs).
+#
+# Ojo: el horario de GitHub puede retrasarse unos minutos en horas de mucho uso, y si el
+# repo pasa 60 dias sin commits GitHub apaga los horarios (se reactivan con un commit o
+# desde la pestaña Actions).
+#
+# Secretos que necesita (Settings > Secrets and variables > Actions):
+#   NETLIFY_SITE_ID, NETLIFY_BLOBS_TOKEN, SA_BUS_TOKEN, SCALP_BUS_TOKEN, TOS_BUS_TOKEN,
+#   MFP_API_KEY y, si los usabas en Netlify, MFP_HOURLY_CAP, BRAKE_MODE y COACH_*.
+name: crons
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'    # live: vigilante de MFP, una pasada por minuto dentro del job
+    - cron: '*/10 * * * *'   # cc-shock
+    - cron: '*/15 * * * *'   # sa-bus, tos-bus, intraday, cc-decision, zone-watch, tos-health
+    - cron: '*/30 * * * *'   # scalp-bus
+    - cron: '7,37 * * * *'   # zones-bus
+    - cron: '9 * * * *'      # sa-bus-bars, tos-bus-bars
+    - cron: '40 4 * * *'     # journal-server (22:40 / 23:40 Chicago)
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: 'Tareas separadas por espacios (node jobs/run.mjs --list para verlas)'
+        required: true
+        default: 'sa-bus scalp-bus tos-bus'
+
+permissions:
+  contents: read
+
+env:
+  NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+  NETLIFY_BLOBS_TOKEN: ${{ secrets.NETLIFY_BLOBS_TOKEN }}
+  SA_BUS_TOKEN: ${{ secrets.SA_BUS_TOKEN }}
+  SCALP_BUS_TOKEN: ${{ secrets.SCALP_BUS_TOKEN }}
+  TOS_BUS_TOKEN: ${{ secrets.TOS_BUS_TOKEN }}
+  MFP_API_KEY: ${{ secrets.MFP_API_KEY }}
+  MFP_HOURLY_CAP: ${{ secrets.MFP_HOURLY_CAP }}
+  BRAKE_MODE: ${{ secrets.BRAKE_MODE }}
+  COACH_DAY_STOP: ${{ secrets.COACH_DAY_STOP }}
+  COACH_LOCK_STREAK: ${{ secrets.COACH_LOCK_STREAK }}
+  COACH_MAX_TRADES: ${{ secrets.COACH_MAX_TRADES }}
+  COACH_PAUSE_MIN: ${{ secrets.COACH_PAUSE_MIN }}
+  COACH_RISK: ${{ secrets.COACH_RISK }}
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # una tanda por horario a la vez; si GitHub se atrasa, la siguiente espera en cola
+    concurrency:
+      group: crons-${{ github.event.schedule || 'manual' }}
+      cancel-in-progress: false
+    steps:
+      - name: Elegir tareas
+        id: pick
+        env:
+          SCHED: ${{ github.event.schedule }}
+          MANUAL: ${{ github.event.inputs.jobs }}
+        run: |
+          loop=1
+          case "$SCHED" in
+            '*/5 * * * *')  jobs="live"; loop=5 ;;
+            '*/10 * * * *') jobs="cc-shock" ;;
+            '*/15 * * * *') jobs="sa-bus tos-bus intraday cc-decision zone-watch tos-health" ;;
+            '*/30 * * * *') jobs="scalp-bus" ;;
+            '7,37 * * * *') jobs="zones-bus" ;;
+            '9 * * * *')    jobs="sa-bus-bars tos-bus-bars" ;;
+            '40 4 * * *')   jobs="journal-server" ;;
+            '')             jobs="$MANUAL" ;;
+            *) echo "horario desconocido: $SCHED"; exit 1 ;;
+          esac
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
+          echo "loop=$loop" >> "$GITHUB_OUTPUT"
+          echo "Tareas: $jobs (pasadas: $loop)"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Dependencias
+        run: npm ci --omit=dev --no-audit --no-fund
+      - name: Correr
+        env:
+          JOBS: ${{ steps.pick.outputs.jobs }}
+          LOOP: ${{ steps.pick.outputs.loop }}
+        run: node jobs/run.mjs $JOBS --loop "$LOOP" --every 60

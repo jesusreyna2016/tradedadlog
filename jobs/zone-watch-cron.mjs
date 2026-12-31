@@ -1,9 +1,9 @@
 // Cron of zone-watch: every 15 min refreshes live/zone-status.json in the
 // session-analyst-bus repo. Logic in zone-watch.mjs (runZoneWatch); that file's
 // HTTP entry stays a dry run for manual checks.
-import { runZoneWatch } from './zone-watch.mjs';
+import { runZoneWatch } from '../netlify/functions/zone-watch.mjs';
 
-export const config = { schedule: '*/15 * * * *' };
+// Horario: '*/15 * * * *' (UTC), ahora en GitHub Actions (.github/workflows/crons.yml), ya no en Netlify
 
 export default async () => {
   let r;

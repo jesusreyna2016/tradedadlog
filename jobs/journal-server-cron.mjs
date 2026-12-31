@@ -6,10 +6,10 @@
 // eso lo hace el analista con los fills (method/plan_vs_exec.py). Los dias con src 'mfp' nunca pisan un dia
 // que ya mando Mi Mesa (writeJournalDigest), y Mi Mesa si los pisa cuando se abre.
 import { getStore } from '@netlify/blobs';
-import { writeJournalDigest, touchJournalChecked } from './journal-ingest.mjs';
-import { hasKey, listAccounts, closedPositions, useBudget } from './_mfp.mjs';
+import { writeJournalDigest, touchJournalChecked } from '../netlify/functions/journal-ingest.mjs';
+import { hasKey, listAccounts, closedPositions, useBudget } from '../netlify/functions/_mfp.mjs';
 
-export const config = { schedule: '40 4 * * *' };   // 04:40 UTC = 22:40 / 23:40 Chicago, tras el cierre de NY
+// Horario: '40 4 * * *' (UTC), ahora en GitHub Actions (.github/workflows/crons.yml), ya no en Netlify   // 04:40 UTC = 22:40 / 23:40 Chicago, tras el cierre de NY
 
 const DAYS = 5;
 const nyDay = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(ms));   // dia de MFP, como Mi Mesa

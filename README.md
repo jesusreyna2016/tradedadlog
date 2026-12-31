@@ -31,6 +31,9 @@ Private command center (owner only): landing, home with today's plan, the gate, 
   - Exit with a stop that follows price (`_trail.mjs`): 1R is the distance to the first stop seen. At +1R the stop goes to entry, then 1R behind the best price. The watcher reads the stop price from working orders and the price it already samples each minute (`_excursion.mjs`), pushes at +1R and at each new R, and the live card shows R now, best R and where the stop goes. It only reads and alerts; moving the stop needs a trading key.
   - Rules from "My trading rules" can be accepted in the rules card: no Asia, no 8 to 10 CT, close after losing an account, max 5 trades, 15 minutes between trades and the trailing exit. Accepted time and lost-account rules close the gate and the ticket (`ruleBlock`, also enforced by the API) and count in the cost of not following yourself.
 
+## Scheduled jobs (`jobs/`)
+The 13 scheduled tasks (MFP watcher, SA / Scalp CC / Trader OS bus snapshots, intraday plan, zones, bars, health, journal digest) run on GitHub Actions, not on Netlify: `.github/workflows/crons.yml` calls `node jobs/run.mjs <task>`. Public repo, so the minutes are free. Data stays in Netlify Blobs and is read through the Netlify API with the `NETLIFY_SITE_ID` and `NETLIFY_BLOBS_TOKEN` secrets; the other secrets (`SA_BUS_TOKEN`, `SCALP_BUS_TOKEN`, `TOS_BUS_TOKEN`, `MFP_API_KEY`, ...) are the same ones the Netlify functions use. Run any task by hand from the Actions tab (crons > Run workflow).
+
 ## Develop
 ```
 npm install
