@@ -2,14 +2,14 @@
 // crudo + eventos) al repo git trader-os-bus, y (2) la lente Contexto compone
 // live/market.json leyendo ese crudo. El orden importa: snapshot escribe el crudo,
 // market lo lee del bus. La logica vive en tos-bus-snapshot.mjs y tos-market.mjs.
-import { runSnapshot } from './tos-bus-snapshot.mjs';
-import { runMarket } from './tos-market.mjs';
-import { runCoach } from './tos-coach.mjs';
-import { runEdge } from './tos-edge.mjs';
+import { runSnapshot } from '../netlify/functions/tos-bus-snapshot.mjs';
+import { runMarket } from '../netlify/functions/tos-market.mjs';
+import { runCoach } from '../netlify/functions/tos-coach.mjs';
+import { runEdge } from '../netlify/functions/tos-edge.mjs';
 import { getStore } from '@netlify/blobs';
-import { ghBatchStart, ghBatchCommit, ghBatchAbort } from './_gh-bus.mjs';
+import { ghBatchStart, ghBatchCommit, ghBatchAbort } from '../netlify/functions/_gh-bus.mjs';
 
-export const config = { schedule: '*/15 * * * *' };
+// Horario: '*/15 * * * *' (UTC), ahora en GitHub Actions (.github/workflows/crons.yml), ya no en Netlify
 
 export default async () => {
   // Netlify a veces dispara el mismo cron dos veces seguidas (visto 2026-11-27 22:45 CT): la segunda se salta

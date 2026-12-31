@@ -3,11 +3,11 @@
 // (trader-os-bus/method/health.md) y escribe live/health.json cada 15 min. Asi una falla
 // silenciosa (un plan que no se publico, un feed caido) se ve en segundos, no tres semanas
 // despues. Lo lee la pagina de salud y La Mesa.
-import { ghGet, ghPut } from './_gh-bus.mjs';
+import { ghGet, ghPut } from '../netlify/functions/_gh-bus.mjs';
 import { getStore } from '@netlify/blobs';
-import { listSubs, sendTo } from './_push.mjs';
+import { listSubs, sendTo } from '../netlify/functions/_push.mjs';
 
-export const config = { schedule: '*/15 * * * *' };
+// Horario: '*/15 * * * *' (UTC), ahora en GitHub Actions (.github/workflows/crons.yml), ya no en Netlify
 
 const OWNER = 'jesusreyna2016';
 const REPO = 'trader-os-bus';

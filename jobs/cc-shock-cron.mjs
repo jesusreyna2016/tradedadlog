@@ -1,7 +1,7 @@
 // Cron del vigilante de shock: cada 10 min. La logica esta en cc-shock.mjs (runShock).
-import { runShock } from './cc-shock.mjs';
+import { runShock } from '../netlify/functions/cc-shock.mjs';
 
-export const config = { schedule: '*/10 * * * *' };
+// Horario: '*/10 * * * *' (UTC), ahora en GitHub Actions (.github/workflows/crons.yml), ya no en Netlify
 
 export default async () => {
   const r = await runShock();
